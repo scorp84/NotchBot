@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your coding agents, living in the notch.</strong><br>
-  Claude Code, Codex, and Cursor. Who’s working, who’s waiting, and how much of the plan is left.
+  Track Claude Code, Codex and Cursor, and decide which heavy job goes next on your Mac.
 </p>
 
 <p align="center">
@@ -29,6 +29,23 @@ NotchBot watches the session files those tools already write, and puts the answe
   <img src="docs/media/tray.gif" width="720" alt="The notch tray open on plan usage: Claude at 81% of the weekly window, Codex at 36%, with live sessions underneath">
 </p>
 
+## New in [1.1.0](https://github.com/scorp84/NotchBot/releases/tag/v1.1.0) · One queue for your Mac
+
+A Blender render is next in line, but you need the Android UI tests to sign off a release.
+Open **Resources** and drag the tests above the render, or click **Move to front**.
+Both agents get their new positions on the next queue check. Anything already running keeps going.
+
+<p align="center">
+  <img src="docs/media/resource-queue.png" width="488" alt="NotchBot Resources with release tests moved from second to first, ahead of the Blender render">
+</p>
+
+- **See what’s busy.** Check CPU, GPU, memory pressure and temperature, alongside running jobs and the reason each waiting job is held.
+- **Keep coding.** Edits, Git, lint and small tests stay outside the queue. Two builds can overlap, and a build can run alongside a render or device test when there’s room.
+- **Protect shared memory.** NotchBot checks macOS memory pressure and estimates available unified memory before starting work. Renders and simulator or emulator tests take turns.
+- **Pause new starts.** Reorder the waiting list while current jobs finish. Resume when you’re ready.
+- **Choose your agents.** [Set up the queue](#set-up-the-resource-queue) for one or more agents on first launch or from the gear menu. The installer backs up existing settings.
+- **Move the tray.** Drag it along the top edge of the screen. Release near the center to snap it back to the notch.
+
 ## What you get
 
 **While they work.** A mark for each agent on the left wing of the notch. Claude hops, Codex turns, Cursor tilts, and a light sweeps the bottom edge for as long as something is busy. The right wing shows a live wave and, when more than one agent is going, the count.
@@ -40,8 +57,6 @@ NotchBot watches the session files those tools already write, and puts the answe
 **How much plan is left.** Hover and the meters sit above the sessions. Claude shows the weekly window and the 5-hour window. Codex shows its window, the plan name, and any credit balance the app already recorded. The bar keeps the agent’s color, turns amber past 75%, and red past 90%. Once a limit is that hot and nothing more urgent is going on, the percentage shows in the notch itself.
 
 **When you hover.** Every session under those meters: title, project, the live step (`$ swift test`, `Editing Login.swift`, `Thinking…`), elapsed time, Codex sub-agents, and today’s finished count. Click a row to focus that session.
-
-Drag the bar sideways along the top of the screen; it stays, and letting go near the middle snaps it back onto the notch.
 
 The menu-bar ✦ icon turns sounds, the finish banner, and launch-at-login on or off.
 
@@ -86,9 +101,9 @@ It adds queue hooks, global instructions, a skill and a local MCP server for eac
 selected agent. Existing files are backed up under `~/.notchbot/backups/`.
 Restart the agents. In Codex, review the two new entries in `/hooks`.
 
-Open **Resources** to see CPU, GPU, memory pressure and the queue. Move a
-waiting job to the front with the arrow-to-line button or drag it to its new
-position. Running jobs continue. See [how admission works](docs/resource-manager.md).
+Hooks catch common commands. For custom scripts, wrap the whole job with
+`~/.local/bin/notchbot-resource run`. Native tools can reserve a slot over MCP.
+See the [examples and scheduling rules](docs/resource-manager.md).
 
 Before uninstalling, choose **Set Up Agent Queue… → Disconnect Selected…**
 to remove the agent integrations. The shared helper and queue history remain.
