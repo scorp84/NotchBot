@@ -1,6 +1,6 @@
 cask "notchbot" do
-  version "1.0.2"
-  sha256 "fd6d6d02387ec2dd39323c46f898e6e222de279ca5057933841d1a2ea8ed47bd"
+  version "1.1.0"
+  sha256 "d0981102f9b5418f10b69e524e585976a37dcec6889fed4a29daa6dc2ed955f8"
 
   url "https://github.com/scorp84/NotchBot/releases/download/v#{version}/NotchBot-#{version}.dmg"
   name "NotchBot"
