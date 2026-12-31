@@ -1,6 +1,6 @@
 cask "notchbot" do
-  version "1.1.0"
-  sha256 "d0981102f9b5418f10b69e524e585976a37dcec6889fed4a29daa6dc2ed955f8"
+  version "1.1.1"
+  sha256 "51a1636f872c45efc86701aa050b4441028a4f7373bb0a82df3506c69bd812f9"
 
   url "https://github.com/scorp84/NotchBot/releases/download/v#{version}/NotchBot-#{version}.dmg"
   name "NotchBot"
@@ -12,6 +12,7 @@ cask "notchbot" do
     strategy :github_latest
   end
 
+  auto_updates true
   depends_on macos: ">= :sonoma"
   depends_on arch: :arm64
 
