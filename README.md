@@ -41,6 +41,8 @@ NotchBot watches the session files those tools already write, and puts the answe
 
 **When you hover.** Every session under those meters: title, project, the live step (`$ swift test`, `Editing Login.swift`, `Thinking…`), elapsed time, Codex sub-agents, and today’s finished count. Click a row to focus that session.
 
+Drag the bar sideways along the top of the screen; it stays, and letting go near the middle snaps it back onto the notch.
+
 The menu-bar ✦ icon turns sounds, the finish banner, and launch-at-login on or off.
 
 ## Install
@@ -73,6 +75,24 @@ A build from source is ad-hoc signed. The first launch of that copy needs a nudg
 xattr -dr com.apple.quarantine dist/NotchBot.app
 ```
 
+## Set up the resource queue
+
+Open NotchBot after installing or upgrading. If it detects an agent, the first
+launch offers **Install or Update**. Choose Codex, Claude Code or Cursor.
+You can also open **Set Up Agent Queue…** from the gear menu at any time.
+
+The optional setup needs Python 3.9 or later from Xcode or Command Line Tools.
+It adds queue hooks, global instructions, a skill and a local MCP server for each
+selected agent. Existing files are backed up under `~/.notchbot/backups/`.
+Restart the agents. In Codex, review the two new entries in `/hooks`.
+
+Open **Resources** to see CPU, GPU, memory pressure and the queue. Move a
+waiting job to the front with the arrow-to-line button or drag it to its new
+position. Running jobs continue. See [how admission works](docs/resource-manager.md).
+
+Before uninstalling, choose **Set Up Agent Queue… → Disconnect Selected…**
+to remove the agent integrations. The shared helper and queue history remain.
+
 ## What it watches
 
 | Agent | Where the signal comes from | Setup |
@@ -88,7 +108,9 @@ The meters are read from the snapshots Claude and Codex already keep locally (`~
 
 ## Private by default
 
-Sessions, prompts, and commands stay on your Mac. NotchBot has no account, no telemetry, and no network call. The only things it writes are the opt-in hook entries above, and a small event log in `~/.notchbot/` that it rotates at 5 MB.
+Sessions, prompts, and commands stay on your Mac. NotchBot has no account, no telemetry, and no network call. NotchBot rotates its local event log at 5 MB. Optional queue setup installs
+`~/.local/bin/notchbot-resource` and stores its guard, backups and job history
+in `~/.notchbot/`. Backups can contain private agent settings. Keep them private.
 
 ## Hacking on it
 

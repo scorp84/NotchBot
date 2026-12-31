@@ -8,14 +8,13 @@ import SwiftUI
 struct NotchContentView: View {
     @ObservedObject var viewModel: NotchViewModel
     @ObservedObject var store: AgentStore
+    @StateObject private var resources = ResourceStore()
+    var onSelect: (NotchTab) -> Void
+    var onResourceHeight: (CGFloat) -> Void
     var onOpenSettings: () -> Void
 
     private var mode: NotchMode { viewModel.mode }
-    /// Constant so the top corners stay flush with the menu bar while the shape morphs.
-    private let topRadius: CGFloat = 6
-    private var bottomRadius: CGFloat { mode == .collapsed ? 14 : 22 }
-
-    private var shape: NotchShape { NotchShape(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius) }
+    private var shape: NotchShape { mode.shape }
 
     var body: some View {
         let size = viewModel.shapeSize
@@ -26,7 +25,7 @@ struct NotchContentView: View {
 
             ZStack(alignment: .top) {
                 if mode == .collapsed {
-                    CollapsedView(store: store, notchWidth: viewModel.notchWidth, notchHeight: viewModel.notchHeight)
+                    CollapsedView(store: store, resources: resources, notchWidth: viewModel.notchWidth)
                         .frame(width: size.width, height: viewModel.notchHeight)
                         .transition(.reveal(delay: 0.12))
                 }
@@ -38,12 +37,20 @@ struct NotchContentView: View {
                         .transition(.reveal(delay: 0.08))
                 }
                 if mode == .expanded {
-                    ExpandedView(store: store, onOpenSettings: onOpenSettings)
-                        .padding(.top, viewModel.notchHeight + 8)
-                        .padding(.horizontal, 22)
-                        .padding(.bottom, 14)
-                        .frame(width: NotchWindow.expandedWidth, height: size.height, alignment: .top)
-                        .transition(.reveal(delay: 0.1))
+                    VStack(spacing: NotchWindow.navigationGap) {
+                        TrayNavigation(tab: viewModel.tab, resources: resources, waiting: store.waiting.count,
+                                       onSelect: onSelect, onOpenSettings: onOpenSettings)
+                        if viewModel.tab == .agents {
+                            ExpandedView(store: store)
+                        } else {
+                            ResourceManagerView(store: resources, onHeight: onResourceHeight)
+                        }
+                    }
+                    .padding(.top, viewModel.notchHeight + 8)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 14)
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                    .transition(.reveal(delay: 0.1))
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -51,6 +58,10 @@ struct NotchContentView: View {
         }
         .frame(width: size.width, height: size.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.colorScheme, .dark)
+        .task(id: mode == .expanded && viewModel.tab == .resources) {
+            await resources.poll(detailed: mode == .expanded && viewModel.tab == .resources)
+        }
     }
 }
 
@@ -69,8 +80,8 @@ private extension AnyTransition {
 
 private struct CollapsedView: View {
     @ObservedObject var store: AgentStore
+    @ObservedObject var resources: ResourceStore
     let notchWidth: CGFloat
-    let notchHeight: CGFloat
 
     /// Menu-bar scale, like the status items around the notch.
     private let activeIcon: CGFloat = 22
@@ -84,7 +95,7 @@ private struct CollapsedView: View {
     var body: some View {
         HStack(spacing: 0) {
             leftWing.frame(maxWidth: .infinity)
-            Color.clear.frame(width: notchWidth - 30)
+            Color.clear.frame(width: notchWidth)
             rightWing.fixedSize().frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -119,6 +130,8 @@ private struct CollapsedView: View {
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
             }
             .foregroundColor(AgentState.waiting.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(store.waiting.count) agents need input")
         } else if let just = store.justFinished {
             let failed = just.state == .failed
             Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
@@ -126,6 +139,7 @@ private struct CollapsedView: View {
                 .foregroundColor(just.state.color)
                 .symbolEffect(.bounce, value: just.id)
                 .transition(.scale.combined(with: .opacity))
+                .accessibilityLabel(failed ? "Agent failed" : "Agent finished")
         } else if !store.working.isEmpty {
             HStack(spacing: 5) {
                 WorkWave(colors: workingColors)
@@ -134,6 +148,7 @@ private struct CollapsedView: View {
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundColor(.white.opacity(0.85))
                 }
+                ResourceWing(store: resources, compact: true)
             }
         } else if !store.failed.isEmpty {
             HStack(spacing: 3) {
@@ -143,15 +158,22 @@ private struct CollapsedView: View {
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
             }
             .foregroundColor(AgentState.failed.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(store.failed.count) agents failed")
         } else if let hot = store.hotPlan, hot.percent >= 75 {
             Text("\(hot.harness.displayName) \(Int(hot.percent.rounded()))%")
                 .font(.system(size: 9, weight: .medium).monospacedDigit())
                 .foregroundColor(hot.percent >= 90 ? AgentState.failed.color : AgentState.waiting.color)
                 .help("\(hot.harness.displayName) \(hot.label) limit \(Int(hot.percent.rounded()))%")
-        } else if store.completedToday > 0 {
-            Text("\(store.completedToday) done")
-                .font(.system(size: 9, weight: .medium))
-                .foregroundColor(.white.opacity(0.35))
+        } else {
+            HStack(spacing: 6) {
+                ResourceWing(store: resources, compact: false)
+                if store.completedToday > 0 && !resources.queueActive {
+                    Text("\(store.completedToday) done")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(.white.opacity(0.65))
+                }
+            }
         }
     }
 
@@ -221,9 +243,72 @@ private struct PeekView: View {
 
 // MARK: - Expanded
 
+private struct TrayNavigation: View {
+    let tab: NotchTab
+    @ObservedObject var resources: ResourceStore
+    let waiting: Int
+    let onSelect: (NotchTab) -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                section(.agents, "Agents", "sparkles")
+                section(.resources, "Resources", "cpu")
+            }
+            .padding(2)
+            .background(.white.opacity(0.08), in: Capsule())
+            Spacer(minLength: 2)
+            if let queue = resources.snapshot?.queue {
+                let count = queue.waiting.count
+                Text(queue.paused ? "Paused · \(count) queued" : "\(count) queued")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(queue.paused ? AgentState.waiting.color : .white.opacity(0.76))
+                    .lineLimit(1)
+            }
+            if tab == .resources {
+                Button {
+                    Task { await resources.refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.8))
+                .help("Refresh resources")
+                .accessibilityLabel("Refresh resources")
+            }
+            SettingsButton(action: onOpenSettings)
+        }
+        .frame(height: NotchWindow.navigationHeight)
+    }
+
+    private func section(_ target: NotchTab, _ title: String, _ symbol: String) -> some View {
+        let selected = target == tab
+        let needsInput = target == .agents && waiting > 0
+        return Button { onSelect(target) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: needsInput ? "bell.fill" : symbol)
+                    .foregroundStyle(needsInput ? AgentState.waiting.color : .white.opacity(selected ? 1 : 0.7))
+                Text(title)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white.opacity(selected ? 1 : 0.7))
+            .padding(.horizontal, 10)
+            .frame(height: NotchWindow.navigationHeight - 4)
+            .background(.white.opacity(selected ? 0.16 : 0), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(needsInput ? "Agents, \(waiting) need input" : title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 private struct ExpandedView: View {
     @ObservedObject var store: AgentStore
-    var onOpenSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -290,8 +375,6 @@ private struct ExpandedView: View {
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundColor(.white.opacity(0.4))
             }
-            SettingsButton(action: onOpenSettings)
-                .layoutPriority(1)
         }
         .padding(.horizontal, 8)
         .frame(height: 22)
@@ -302,7 +385,7 @@ private struct ExpandedView: View {
         let waiting = store.waiting.count
         if working > 0 { return "\(working) working" }
         if waiting > 0 { return "\(waiting) needs input" }
-        return "Agents"
+        return "Sessions"
     }
 
     private var todayText: String {

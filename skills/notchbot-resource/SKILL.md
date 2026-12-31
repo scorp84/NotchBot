@@ -1,0 +1,62 @@
+---
+name: notchbot-resource
+description: Coordinate resource-intensive local Mac work through the shared NotchBot queue before launching emulator or simulator tests, large builds, Blender/FFmpeg/video rendering or other intensive CPU, GPU or RAM tasks. Use for both CLI commands and native MCP testing/rendering tools on this Mac, not for ordinary edits or lightweight checks.
+---
+
+# NotchBot Resource Queue
+
+Use the shared queue before heavy local work so other Claude, Codex and Cursor
+sessions do not collide. Normal lightweight development continues without a slot. Reads, edits, Git,
+lint, focused small unit tests, single screenshots, device queries and remote
+jobs stay outside the queue. Submit heavy jobs as soon as ready and let the
+shared scheduler decide concurrency from current Mac load and memory pressure.
+Keep project build-directory and device locks. Continue light work while waiting.
+
+## Shell commands
+
+Prefer the installed CLI wrapper (never wrap an additional MCP reservation around
+the same job):
+
+```sh
+~/.local/bin/notchbot-resource run --class simulator --agent Codex --project MyProject --title "iOS tests" -- xcodebuild test -scheme MyScheme
+```
+
+Use `build` for substantial builds and CPU test suites, `simulator` for iOS
+simulator tests, `emulator` for Android device tests, `render` for Blender or
+sustained video encoding, and `heavy` for other very demanding jobs. Submit one
+workload per slot. Do not hide competing jobs inside a single wrapper.
+Use the correct class and a short non-sensitive title with your actual agent name.
+Wrap the whole workload, including cleanup of resources your job owns.
+The CLI waits before starting, streams output and preserves the command exit
+status. Use a shell session/timeout long enough to finish; report the
+job UUID and wait reason if deferred. Do not retry directly or bypass the queue.
+Do not start a second copy if a wait is still active.
+
+## Native MCP tools (for example XcodeBuildMCP)
+
+Use the local `notchbot-resource` MCP:
+1. `request_slot` with class, title, agent and project. Save UUID.
+2. `poll_slot` with UUID until `granted: true`. Wait about 2–5 seconds between
+   polls or do unrelated lightweight work. If the task is cancelled, do not start.
+3. Run only the already authorized native workload. Retain the reservation while
+   any associated test/render is still running.
+4. Call `release_slot` with UUID and success boolean after the actual work and
+   cleanup end, even on failure. If status shows stop requested, stop your own
+   workload safely and release. A disconnected reservation may need manual release.
+
+Do not reserve a slot and then call the CLI wrapper for the same job; this
+deadlocks. A reservation is coordination, not permission to bypass tool
+approvals, alter unrelated processes, or kill other agents' emulators.
+
+Respect manual queue order. Read the wrapper's stderr and the MCP
+`queuePosition`, `priorityNotice` and `reason` fields while waiting. A manual
+change reports the two positions at the time of the move. The current position
+can change again as jobs leave the queue. Continue waiting on the same UUID and
+mention priority changes in the next relevant update. Do not change another
+job's priority or stop it without the user's request.
+
+Check the queue with `queue_status` or `notchbot-resource status`.
+If the service is unavailable, report the blocker instead of launching a heavy
+job blindly. For long waits, return a pending status with job ID and continue
+only when the tool reports admission. Do not claim automatic wake/resumption
+of closed agent sessions.

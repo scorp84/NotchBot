@@ -1,0 +1,193 @@
+import Foundation
+import Darwin
+
+public enum QueueError: LocalizedError {
+    case io(String), missing, invalidState
+    public var errorDescription: String? {
+        switch self {
+        case .io(let message): return message
+        case .missing: return "Job not found"
+        case .invalidState: return "Job is not in the required state"
+        }
+    }
+}
+
+/// All clients (CLI, MCP, UI) share one durable, locally locked queue.
+/// Never hold the lock while executing a process or sampling host resources.
+public final class ResourceQueue {
+    public let directory: URL
+    private var stateURL: URL { directory.appendingPathComponent("queue.json") }
+    private var lockURL: URL { directory.appendingPathComponent("queue.lock") }
+
+    public init(directory: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".notchbot/resources", isDirectory: true)) {
+        self.directory = directory
+    }
+
+    private func transaction<T>(_ body: (inout QueueState) throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let fd = open(lockURL.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw QueueError.io("Cannot open resource queue lock") }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 {
+            if errno != EINTR { throw QueueError.io("Cannot lock resource queue") }
+        }
+        defer { flock(fd, LOCK_UN) }
+        var state: QueueState
+        if FileManager.default.fileExists(atPath: stateURL.path) {
+            state = try JSONDecoder().decode(QueueState.self, from: Data(contentsOf: stateURL))
+        } else { state = QueueState() }
+        let before = state
+        reconcile(&state)
+        let result = try body(&state)
+        let terminal = state.jobs.filter { $0.state.terminal }
+        if terminal.count > 100 {
+            let removed = Set(terminal.sorted { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
+                .prefix(terminal.count - 100).map(\.id))
+            state.jobs.removeAll { removed.contains($0.id) }
+        }
+        if state != before {
+            let data = try JSONEncoder().encode(state)
+            try data.write(to: stateURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
+        }
+        return result
+    }
+
+    private func reconcile(_ state: inout QueueState) {
+        for i in state.jobs.indices where !state.jobs[i].state.terminal && !state.jobs[i].owner.isAlive {
+            // Cooperative reservations may own work outside our process group.
+            // Never assume native tools stopped when their MCP client disconnects.
+            if state.jobs[i].isReservation && state.jobs[i].state == .running { continue }
+            // Do not admit replacement jobs while an orphaned child group is still executing.
+            if let group = state.jobs[i].childGroup, ProcessIdentity.groupAlive(group) { continue }
+            // A short recovery window covers owner death during spawn.
+            if let started = state.jobs[i].startedAt, Date().timeIntervalSince(started) < 10 { continue }
+            state.jobs[i].state = .interrupted
+            state.jobs[i].finishedAt = Date()
+        }
+    }
+
+    public func snapshot() throws -> QueueSnapshot {
+        let metrics = ResourceMetrics.sample()
+        return try transaction { .init(queue: $0, metrics: metrics) }
+    }
+    @discardableResult
+    public func submit(_ job: ResourceJob) throws -> Int {
+        try transaction { state in
+            state.jobs.append(job)
+            return state.waiting.count
+        }
+    }
+    public func job(_ id: UUID) throws -> ResourceJob {
+        try transaction {
+            guard let job = $0.jobs.first(where: { $0.id == id }) else { throw QueueError.missing }
+            return job
+        }
+    }
+
+    public func claim(_ id: UUID, owner: ProcessIdentity, metrics: ResourceMetrics) throws -> String? {
+        try claimCommand(id, owner: owner, metrics: metrics).reason
+    }
+
+    public func claimCommand(_ id: UUID, owner: ProcessIdentity, metrics: ResourceMetrics) throws -> ReservationStatus {
+        try admit(id, owner: owner, metrics: metrics, reservation: false)
+    }
+
+    public func attachChild(_ id: UUID, owner: ProcessIdentity, group: Int32) throws {
+        try transaction { state in
+            guard let i = state.jobs.firstIndex(where: { $0.id == id }),
+                  state.jobs[i].owner == owner, state.jobs[i].state == .running else { throw QueueError.invalidState }
+            state.jobs[i].childGroup = group
+        }
+    }
+    public func finish(_ id: UUID, owner: ProcessIdentity, code: Int32, cancelled: Bool) throws {
+        try transaction { state in
+            guard let i = state.jobs.firstIndex(where: { $0.id == id }),
+                  state.jobs[i].owner == owner, !state.jobs[i].state.terminal else { return }
+            state.jobs[i].exitCode = code
+            state.jobs[i].state = cancelled ? .cancelled : (code == 0 ? .completed : .failed)
+            state.jobs[i].finishedAt = Date()
+        }
+    }
+    public func setPaused(_ value: Bool) throws { try transaction { $0.paused = value } }
+    public func cancel(_ id: UUID) throws {
+        try transaction { state in
+            guard let i = state.jobs.firstIndex(where: { $0.id == id }) else { throw QueueError.missing }
+            guard !state.jobs[i].state.terminal else { return }
+            state.jobs[i].cancelRequested = true
+            if state.jobs[i].state == .waiting {
+                state.jobs[i].state = .cancelled
+                state.jobs[i].finishedAt = Date()
+            }
+        }
+    }
+
+
+    public func pollReservation(_ id: UUID, owner: ProcessIdentity, metrics: ResourceMetrics) throws -> ReservationStatus {
+        try admit(id, owner: owner, metrics: metrics, reservation: true)
+    }
+
+    /// The status and grant come from one locked transaction for both CLI and MCP.
+    private func admit(_ id: UUID, owner: ProcessIdentity, metrics: ResourceMetrics,
+                       reservation: Bool) throws -> ReservationStatus {
+        try transaction { state in
+            guard let i = state.jobs.firstIndex(where: { $0.id == id }),
+                  state.jobs[i].owner == owner, state.jobs[i].isReservation == reservation,
+                  reservation || state.jobs[i].state == .waiting else { throw QueueError.invalidState }
+            if state.jobs[i].state == .waiting {
+                if let reason = state.blockReason(for: id, metrics: metrics) {
+                    return .init(job: state.jobs[i], granted: false, reason: reason,
+                                 queuePosition: state.waiting.firstIndex { $0.id == id }.map { $0 + 1 })
+                }
+                state.jobs[i].state = .running
+                state.jobs[i].startedAt = Date()
+            }
+            let job = state.jobs[i]
+            return .init(job: job, granted: job.state == .running && !job.cancelRequested,
+                         reason: job.cancelRequested ? "Stop requested by user; finish or stop your tool, then release the slot" : nil)
+        }
+    }
+
+    public func releaseReservation(_ id: UUID, owner: ProcessIdentity, success: Bool) throws {
+        try transaction { state in
+            guard let i = state.jobs.firstIndex(where: { $0.id == id }),
+                  state.jobs[i].owner == owner, state.jobs[i].isReservation else { throw QueueError.invalidState }
+            guard !state.jobs[i].state.terminal else { return }
+            state.jobs[i].state = state.jobs[i].state == .waiting || state.jobs[i].cancelRequested ? .cancelled : (success ? .completed : .failed)
+            state.jobs[i].finishedAt = Date()
+        }
+    }
+
+    /// Manual recovery only; a disconnected reservation must not be released
+    /// automatically because an unmanaged native tool could still be active.
+    public func releaseOrphanedReservation(_ id: UUID) throws {
+        try transaction { state in
+            guard let i = state.jobs.firstIndex(where: { $0.id == id }),
+                  state.jobs[i].isReservation, state.jobs[i].state == .running,
+                  !state.jobs[i].owner.isAlive else { throw QueueError.invalidState }
+            state.jobs[i].state = .interrupted
+            state.jobs[i].finishedAt = Date()
+        }
+    }
+
+    public func move(_ id: UUID, to target: Int) throws {
+        try transaction { state in
+            let indices = state.jobs.indices.filter { state.jobs[$0].state == .waiting }
+            var waiting = indices.map { state.jobs[$0] }
+            guard let i = waiting.firstIndex(where: { $0.id == id }) else { throw QueueError.invalidState }
+            let job = waiting.remove(at: i)
+            waiting.insert(job, at: min(max(target, 0), waiting.count))
+            let positions = Dictionary(uniqueKeysWithValues: indices.enumerated().map { (state.jobs[$0.element].id, $0.offset) })
+            let now = Date()
+            for (position, index) in indices.enumerated() {
+                var item = waiting[position]
+                if let before = positions[item.id], before != position {
+                    item.priorityChange = PriorityChange(fromPosition: before + 1, toPosition: position + 1, changedAt: now)
+                }
+                state.jobs[index] = item
+            }
+        }
+    }
+}

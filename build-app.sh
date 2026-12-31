@@ -5,11 +5,15 @@ echo "Building NotchBot..."
 swift build -c release 2>&1
 
 APP_DIR="dist/NotchBot.app/Contents"
-rm -rf dist
+rm -rf dist/NotchBot.app
 mkdir -p "$APP_DIR/MacOS"
 mkdir -p "$APP_DIR/Resources"
+mkdir -p "$APP_DIR/Helpers"
 
 cp .build/release/NotchBot "$APP_DIR/MacOS/NotchBot"
+cp .build/release/notchbot-resource "$APP_DIR/Helpers/notchbot-resource"
+mkdir -p "$APP_DIR/Resources/Queue"
+cp scripts/install-resource-guards.py scripts/resource_guard.py skills/notchbot-resource/SKILL.md "$APP_DIR/Resources/Queue/"
 cp NotchBot/Info.plist "$APP_DIR/Info.plist"
 
 VERSION="${1:-${NOTCHBOT_VERSION:-1.0.0}}"
@@ -34,11 +38,13 @@ cp scripts/dmg-background.png "$APP_DIR/Resources/InstallerBackground.png"
 
 if [[ -n "${NOTCHBOT_SIGN_IDENTITY:-}" ]]; then
   echo "Signing with ${NOTCHBOT_SIGN_IDENTITY}"
+  codesign --force --options runtime --timestamp --sign "$NOTCHBOT_SIGN_IDENTITY" "$APP_DIR/Helpers/notchbot-resource"
   codesign --force --options runtime --timestamp \
     --sign "$NOTCHBOT_SIGN_IDENTITY" \
     dist/NotchBot.app
   codesign --verify --deep --strict --verbose=2 dist/NotchBot.app
 else
+  codesign --force --sign - "$APP_DIR/Helpers/notchbot-resource"
   codesign --force --sign - dist/NotchBot.app >/dev/null 2>&1 || true
 fi
 

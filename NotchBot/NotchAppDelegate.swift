@@ -11,11 +11,27 @@ class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--dump") { dumpAndExit() }
 
         setupMenuBar()
+        NotificationCenter.default.addObserver(self, selector: #selector(showResourcesFromNotification(_:)),
+            name: .init("NotchBotShowResources"), object: nil)
         notchWindow = NotchWindow(store: store)
         notchWindow?.onOpenSettings = { [weak self] point in
             self?.popSettingsMenu(at: point)
         }
+        if CommandLine.arguments.contains("--resource-preview") {
+            notchWindow?.open(.resources, preview: true)
+            #if DEBUG
+            let args = CommandLine.arguments
+            if let index = args.firstIndex(of: "--resource-preview-png"), args.count > index + 1 {
+                let path = args[index + 1]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                    self?.notchWindow?.writePreviewPNG(to: path)
+                }
+            }
+            #endif
+            return
+        }
         store.start()
+        DispatchQueue.main.async { QueueSetup.offerOnce() }
 
         // Preview helpers: `open NotchBot.app --args --show` / `--peek`
         let args = CommandLine.arguments
@@ -83,7 +99,9 @@ class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
-        menu.addItem(item("Show Agents", #selector(toggleTray), key: "a"))
+        menu.addItem(item("Show Agents", #selector(showAgents), key: "a"))
+        menu.addItem(item("Show Resources", #selector(showResources), key: "r"))
+        menu.addItem(item("Set Up Agent Queue…", #selector(setUpAgentQueue)))
         menu.addItem(.separator())
 
         if store.cursorConnected {
@@ -121,7 +139,11 @@ class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notchWindow?.popUp(menu, at: screenPoint)
     }
 
-    @objc func toggleTray() { notchWindow?.toggle() }
+    @objc private func showResourcesFromNotification(_ notification: Notification) { showResources() }
+
+    @objc func setUpAgentQueue() { DispatchQueue.main.async { QueueSetup.show() } }
+    @objc func showResources() { notchWindow?.open(.resources) }
+    @objc func showAgents() { notchWindow?.open(.agents) }
     @objc func toggleSounds() { store.soundsOn.toggle() }
     @objc func togglePeek() { store.peekOnFinish.toggle() }
     @objc func disconnectCursor() { store.disconnectCursor() }
