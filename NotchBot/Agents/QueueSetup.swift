@@ -1,11 +1,12 @@
 import AppKit
+import SwiftUI
 
 /// The signed bundle supplies the installer, hook, skill and CLI. Nothing is
 /// written to an agent's configuration until the user chooses Install.
 @MainActor
 enum QueueSetup {
-    private static let clients = [("Codex", "Codex", ".codex"), ("Claude", "Claude Code", ".claude"),
-                                  ("Cursor", "Cursor", ".cursor")]
+    private static let agents: [Harness] = [.codex, .claude, .cursor]
+    private static var window: NSWindow?
     private static let prompted = "resourceQueueSetupOfferedV1"
     private static var installing = false
 
@@ -13,55 +14,57 @@ enum QueueSetup {
         Bundle.main.url(forResource: "install-resource-guards", withExtension: "py", subdirectory: "Queue")
     }
 
-    private static func detected(_ directory: String) -> Bool {
-        FileManager.default.fileExists(atPath: FileUtil.home.appendingPathComponent(directory).path)
+    private static func detected(_ agent: Harness) -> Bool {
+        FileManager.default.fileExists(atPath: FileUtil.home.appendingPathComponent("." + agent.rawValue).path)
     }
+
+    static var isOpen: Bool { installing || window?.isVisible == true }
 
     static func offerOnce() {
         guard script != nil, !UserDefaults.standard.bool(forKey: prompted),
-              clients.contains(where: { detected($0.2) }) else { return }
+              agents.contains(where: detected) else { return }
         show()
     }
 
     static func show() {
         guard !installing else { return }
+        if let window, window.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
         guard let script else {
             alert("Queue setup unavailable", "Open the packaged NotchBot app to install agent hooks.")
             return
         }
-        let dialog = NSAlert()
-        dialog.messageText = "Connect agents to the resource queue?"
-        dialog.informativeText = """
-        Choose which agents should queue large builds, device tests and renders. Everyday coding stays unrestricted.
-
-        NotchBot installs a local helper, hooks, instructions, skill and MCP entry for each selected agent. Existing files are backed up in ~/.notchbot/backups. Requires Python 3.9+ from Xcode or Command Line Tools.
-        """
-        let checks = clients.map { client in
-            let check = NSButton(checkboxWithTitle: client.1, target: nil, action: nil)
-            check.state = detected(client.2) ? .on : .off
-            return check
+        let installed = Set(agents.filter { agent in
+            let name = agent == .claude ? "settings.json" : "hooks.json"
+            let url = FileUtil.home.appendingPathComponent(".\(agent.rawValue)/\(name)")
+            return (try? String(contentsOf: url, encoding: .utf8))?.contains(".notchbot/resource_guard.py") == true
+        })
+        let view = QueueSetupView(agents: agents, detected: Set(agents.filter(detected)), installed: installed,
+                                  cancel: { window?.close() }) { selected, remove in
+            apply(selected.map(\.displayName), remove: remove, script: script)
         }
-        let stack = NSStackView(views: checks)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        stack.frame.size = stack.fittingSize
-        dialog.accessoryView = stack
-        dialog.addButton(withTitle: "Install or Update")
-        dialog.addButton(withTitle: "Cancel")
-        dialog.addButton(withTitle: "Disconnect Selected…")
+        let panel = NSWindow(contentViewController: NSHostingController(rootView: view))
+        panel.styleMask = [.titled, .closable, .fullSizeContentView]
+        panel.title = "NotchBot Resource Queue"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isReleasedWhenClosed = false
+        panel.isMovableByWindowBackground = true
+        if let content = panel.contentView { panel.setContentSize(content.fittingSize) }
+        panel.center()
+        window = panel
         NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        UserDefaults.standard.set(true, forKey: prompted)
+    }
+
+    private static func apply(_ selected: [String], remove: Bool, script: URL) {
+        guard !installing, !selected.isEmpty else { return }
         installing = true
         defer { installing = false }
-        let result = dialog.runModal()
-        UserDefaults.standard.set(true, forKey: prompted)
-        let remove = result == .alertThirdButtonReturn
-        guard result == .alertFirstButtonReturn || remove else { return }
-        let selected = zip(clients, checks).compactMap { client, check in check.state == .on ? client.0 : nil }
-        guard !selected.isEmpty else {
-            alert("No agents selected", "Choose Set Up Agent Queue in the menu to try again.")
-            return
-        }
         if remove {
             let confirm = NSAlert()
             confirm.messageText = "Disconnect \(selected.joined(separator: ", "))?"
@@ -96,9 +99,13 @@ enum QueueSetup {
                 alert("Couldn’t update agent setup", output)
                 return
             }
-            var detail = output + "\nRestart the selected agents to reload their configuration."
+            window?.close()
+            var detail = "Restart the selected agents to reload their configuration."
             if !remove && selected.contains("Codex") {
                 detail += " In Codex, open /hooks to review and trust the two NotchBot hooks."
+            }
+            if output.contains("Previous files saved") {
+                detail += "\n\nPrevious settings are in ~/.notchbot/backups/."
             }
             alert(remove ? "Queue connections removed" : "Queue setup complete", detail)
         } catch {

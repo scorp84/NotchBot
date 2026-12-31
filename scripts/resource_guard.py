@@ -10,7 +10,7 @@ import uuid
 
 ROOT = Path.home() / ".notchbot" / "resources"
 QUEUE = "notchbot-resource"
-RULE = """Use NotchBot on this Mac for substantial local work, including scripts. Leave edits, Git, reads, lint, small unit tests, device queries and remote work unqueued. Use ~/.local/bin/notchbot-resource run --class KIND --agent Cursor --title 'short title' -- COMMAND or a native MCP reservation. See the notchbot-resource skill. Only the scheduler decides when jobs start."""
+RULE = """Use NotchBot on this Mac for substantial local work, including scripts. Leave edits, Git, reads, lint, small unit tests, device queries and remote work unqueued. Use ~/.local/bin/notchbot-resource run --class KIND --agent Cursor --title 'short title' -- COMMAND or a native MCP reservation. Wait locally via poll_slot with waitSeconds=50, repeating only on timeout with the same id. See the notchbot-resource skill. Only the scheduler decides when jobs start."""
 
 
 def classify(argv):
@@ -141,7 +141,7 @@ def granted_id(result):
     if not isinstance(result, dict) or result.get("isError"):
         return None
     if result.get("granted") is True:
-        return result["job"]["id"]
+        return result.get("id") or result.get("job", {}).get("id")
     for field in ("content", "text", "result", "structuredContent"):
         if field in result:
             uid = granted_id(result[field])
@@ -161,6 +161,9 @@ def reservation(agent, data, tool, post):
         if tool.endswith("poll_slot"):
             uid = granted_id(data.get("tool_response", data.get("result_json", data.get("tool_output"))))
             if uid:
+                args = decoded(data.get("tool_input"))
+                if isinstance(args, dict) and "id" in args and uuid.UUID(args["id"]) != uuid.UUID(uid):
+                    return
                 receipt.write_text(str(uuid.UUID(uid)))
         elif tool.endswith("release_slot") and receipt.exists():
             args = decoded(data.get("tool_input"))
@@ -212,7 +215,7 @@ def evaluate(agent, data):
         if not wrong and (held in ("heavy", kind) or (held and kind == "build")):
             continue
         reason = (f"NotchBot requires class {kind}. Use ~/.local/bin/notchbot-resource run --class {kind} "
-                  f"--agent {agent} --title 'short title' -- COMMAND. For native tools request_slot, poll_slot "
+                  f"--agent {agent} --title 'short title' -- COMMAND. For native tools request_slot, poll_slot with waitSeconds=50 "
                   "until granted in this session, then release_slot after cleanup. Never nest slots. "
                   "If the native receipt is unavailable, release the unused reservation and use the CLI wrapper.")
         if agent == "Cursor":

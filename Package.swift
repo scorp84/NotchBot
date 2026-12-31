@@ -17,6 +17,7 @@ let package = Package(
             exclude: ["Info.plist", "Resources"]
         ),
         .executableTarget(name: "ResourceCLI", dependencies: ["ResourceCore"], path: "ResourceCLI"),
+        .testTarget(name: "UpdateTests", dependencies: ["NotchBot", "ResourceCore"], path: "Tests/UpdateTests"),
         .testTarget(name: "ResourceCoreTests", dependencies: ["ResourceCore"], path: "Tests/ResourceCoreTests")
     ]
 )

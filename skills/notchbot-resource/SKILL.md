@@ -36,8 +36,11 @@ Do not start a second copy if a wait is still active.
 
 Use the local `notchbot-resource` MCP:
 1. `request_slot` with class, title, agent and project. Save UUID.
-2. `poll_slot` with UUID until `granted: true`. Wait about 2–5 seconds between
-   polls or do unrelated lightweight work. If the task is cancelled, do not start.
+2. Call `poll_slot` once with `id` and `waitSeconds: 50` (shorter only for a
+   shorter client timeout). The local server waits. Do not query status or
+   run a model loop while it waits. On `timeout: true`, repeat with the same
+   UUID. Start only on `granted: true`. Never start after cancellation or
+   disconnection. To abandon a timed-out wait, release it with success=false.
 3. Run only the already authorized native workload. Retain the reservation while
    any associated test/render is still running.
 4. Call `release_slot` with UUID and success boolean after the actual work and

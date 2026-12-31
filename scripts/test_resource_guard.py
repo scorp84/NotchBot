@@ -78,6 +78,15 @@ class GuardTests(unittest.TestCase):
                             hook_event_name="afterMCPExecution", result_json=json.dumps(payload))
             guard.evaluate(agent, post)
             self.assertFalse(guard.evaluate(agent, pre))
+            for receipt in guard.ROOT.glob("grant-*"):
+                receipt.unlink()
+            compact = dict(content=[dict(type="text", text=json.dumps(dict(id=uid, granted=True, state="running")))])
+            if cursor:
+                post.update(result_json=json.dumps(compact))
+            else:
+                post.update(tool_response=compact)
+            guard.evaluate(agent, post)
+            self.assertFalse(guard.evaluate(agent, pre))
             self.assertTrue(guard.evaluate(agent, dict(pre, session_id="OTHER", conversation_id="OTHER")))
             for k, v in [("cancelRequested", True), ("state", "waiting"), ("state", "completed"),
                          ("kind", "build"), ("mode", "managedCommand")]:

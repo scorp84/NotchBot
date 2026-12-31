@@ -59,12 +59,22 @@ active clients on their next read, without any out-of-band message or wakeup.
 Run `notchbot-resource mcp` as a local stdio MCP server. Its status and
 instruction tools never execute arbitrary commands. For native tools (e.g.
 XcodeBuildMCP), request a cooperative reservation with `request_slot`, call
-`poll_slot` until `granted: true`, run the existing approved native tool, and
+`poll_slot` with `{"id":"<UUID>","waitSeconds":50}` until `granted: true`,
+run the existing approved native tool, and
 call `release_slot` after the workload really ends (including cleanup). Do not
 also use the queued CLI wrapper for that same task. Check status and release
 even on errors. If the MCP client disconnects with a granted slot, the slot
 remains reserved until you verify the workload ended and release it from the UI.
 A cooperative stop is a request to the agent, not a process kill.
+
+The server waits locally while accepting other requests. Only repeat the same
+UUID on `timeout: true`. A timeout retains the queue position. Explicit MCP
+cancellation of a pending wait and EOF withdraw ungranted reservations. To
+abandon a timed-out job, call `release_slot` with `success: false`. Use a smaller
+window if your client times out sooner. Omitting `waitSeconds` or setting it to
+zero preserves the original immediate response. Long polls return a compact
+`id`, `state` and `granted`, plus any priority change, position or reason.
+The existing post-tool hook recognizes both response formats.
 
 Example configuration (adapt path to your actual install):
 
@@ -137,6 +147,7 @@ swift build --jobs 2
 swift test --jobs 2
 python3 scripts/test-resource-manager.py
 python3 scripts/test-resource-priority.py
+python3 scripts/test-mcp-wait.py
 python3 -B scripts/test_resource_guard.py
 bash build-app.sh
 python3 scripts/test-queue-setup.py

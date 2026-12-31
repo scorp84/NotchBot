@@ -24,7 +24,7 @@ public final class ResourceQueue {
         self.directory = directory
     }
 
-    private func transaction<T>(_ body: (inout QueueState) throws -> T) throws -> T {
+    private func withLock<T>(_ body: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(lockURL.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -34,25 +34,44 @@ public final class ResourceQueue {
             if errno != EINTR { throw QueueError.io("Cannot lock resource queue") }
         }
         defer { flock(fd, LOCK_UN) }
-        var state: QueueState
-        if FileManager.default.fileExists(atPath: stateURL.path) {
-            state = try JSONDecoder().decode(QueueState.self, from: Data(contentsOf: stateURL))
-        } else { state = QueueState() }
-        let before = state
-        reconcile(&state)
-        let result = try body(&state)
-        let terminal = state.jobs.filter { $0.state.terminal }
-        if terminal.count > 100 {
-            let removed = Set(terminal.sorted { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
-                .prefix(terminal.count - 100).map(\.id))
-            state.jobs.removeAll { removed.contains($0.id) }
+        return try body()
+    }
+
+    private func readState() throws -> QueueState {
+        guard FileManager.default.fileExists(atPath: stateURL.path) else { return QueueState() }
+        return try JSONDecoder().decode(QueueState.self, from: Data(contentsOf: stateURL))
+    }
+
+    /// Keep the final idle check and the atomic app swap indivisible with respect to job submissions.
+    /// No process launches, network calls or other queue operations inside the closure.
+    public func performIfIdle(_ swap: () throws -> Void) throws -> Bool {
+        try withLock {
+            let state = try readState()
+            guard !state.paused, state.jobs.allSatisfy({ $0.state.terminal }) else { return false }
+            try swap()
+            return true
         }
-        if state != before {
-            let data = try JSONEncoder().encode(state)
-            try data.write(to: stateURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
+    }
+
+    private func transaction<T>(_ body: (inout QueueState) throws -> T) throws -> T {
+        try withLock {
+            var state = try readState()
+            let before = state
+            reconcile(&state)
+            let result = try body(&state)
+            let terminal = state.jobs.filter { $0.state.terminal }
+            if terminal.count > 100 {
+                let removed = Set(terminal.sorted { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
+                    .prefix(terminal.count - 100).map(\.id))
+                state.jobs.removeAll { removed.contains($0.id) }
+            }
+            if state != before {
+                let data = try JSONEncoder().encode(state)
+                try data.write(to: stateURL, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
+            }
+            return result
         }
-        return result
     }
 
     private func reconcile(_ state: inout QueueState) {
@@ -124,6 +143,20 @@ public final class ResourceQueue {
         }
     }
 
+
+    /// A disconnected client cannot use a pending request. Never revoke a grant
+    /// that might still protect a running native tool.
+    public func withdrawWaiting(owner: ProcessIdentity, id: UUID? = nil) throws {
+        try transaction { state in
+            for i in state.jobs.indices {
+                let job = state.jobs[i]
+                guard job.owner == owner, job.isReservation, job.state == .waiting,
+                      id == nil || job.id == id else { continue }
+                state.jobs[i].state = .cancelled
+                state.jobs[i].finishedAt = Date()
+            }
+        }
+    }
 
     public func pollReservation(_ id: UUID, owner: ProcessIdentity, metrics: ResourceMetrics) throws -> ReservationStatus {
         try admit(id, owner: owner, metrics: metrics, reservation: true)

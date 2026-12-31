@@ -2,10 +2,11 @@ import SwiftUI
 import ServiceManagement
 
 /// App delegate that wires the agent store to the notch window and menu bar icon.
-class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@MainActor class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var notchWindow: NotchWindow?
     var statusItem: NSStatusItem?
     let store = AgentStore()
+    private let updater = AppUpdater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--dump") { dumpAndExit() }
@@ -31,7 +32,10 @@ class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         store.start()
-        DispatchQueue.main.async { QueueSetup.offerOnce() }
+        DispatchQueue.main.async {
+            QueueSetup.offerOnce()
+            self.updater.start()
+        }
 
         // Preview helpers: `open NotchBot.app --args --show` / `--peek`
         let args = CommandLine.arguments
@@ -120,6 +124,13 @@ class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Pop Open When Agents Finish", #selector(togglePeek), state: store.peekOnFinish))
         menu.addItem(item("Launch at Login", #selector(toggleLogin), state: SMAppService.mainApp.status == .enabled))
         menu.addItem(.separator())
+        if updater.supported {
+            let subtitle = [updater.version, updater.status].compactMap { $0 }.joined(separator: " · ")
+            menu.addItem(NSMenuItem(title: "NotchBot " + subtitle, action: nil, keyEquivalent: ""))
+            menu.addItem(item("Automatic Updates", #selector(toggleUpdates), state: updater.automatic))
+            menu.addItem(item("Check and Install Updates", #selector(checkUpdates)))
+            menu.addItem(.separator())
+        }
         menu.addItem(item("Quit NotchBot", #selector(quitApp), key: "q"))
     }
 
@@ -163,6 +174,12 @@ class NotchAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSAlert(error: error).runModal()
         }
     }
+
+    @objc func toggleUpdates() {
+        updater.automatic.toggle()
+        if updater.automatic { updater.check(manual: true) }
+    }
+    @objc func checkUpdates() { updater.check(manual: true) }
 
     @objc func quitApp() {
         NSApplication.shared.terminate(nil)
