@@ -24,7 +24,7 @@ struct HarnessIcon: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !ticking)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate + phase
-            let glow = cursorGlow(t)
+            let glow = grokBuildGlow(t)
             ApplicationIcon(bundleID: harness.bundleID, size: size) {
                 mark(t)
                 .overlay {
@@ -37,8 +37,8 @@ struct HarnessIcon: View {
                 .frame(width: markWidth, height: markSize)
             }
                 .background {
-                    if harness == .cursor, state == .working {
-                        CursorEnergy(t: t, animate: moving)
+                    if harness == .grokBuild, state == .working {
+                        GrokBuildEnergy(t: t, animate: moving)
                             .frame(width: size * 1.36, height: size * 1.36)
                     }
                 }
@@ -61,7 +61,7 @@ struct HarnessIcon: View {
         switch harness {
         case .claude: return 0
         case .codex: return 0.7
-        case .cursor: return 1.4
+        case .grokBuild: return 1.4
         }
     }
 
@@ -79,15 +79,15 @@ struct HarnessIcon: View {
                 .fill(white)
                 .rotationEffect(.radians(moving ? t * 0.9 : 0))
                 .scaleEffect(moving ? 0.95 + 0.05 * sin(t * 2.4) : 1)
-        case .cursor:
-            CursorCube()
+        case .grokBuild:
+            GrokBuildCube()
                 .fill(Color.white.opacity(solid ? 1 : 0.96), style: FillStyle(eoFill: true))
         }
     }
 
-    /// Orange bloom hugging the cube. Zero unless Cursor is working.
-    private func cursorGlow(_ t: Double) -> (tight: CGFloat, wide: CGFloat, hot: Double, bloom: Double) {
-        guard harness == .cursor, state == .working else { return (0, 0, 0, 0) }
+    /// Orange bloom hugging the cube. Zero unless Grok Build is working.
+    private func grokBuildGlow(_ t: Double) -> (tight: CGFloat, wide: CGFloat, hot: Double, bloom: Double) {
+        guard harness == .grokBuild, state == .working else { return (0, 0, 0, 0) }
         let beat = moving ? 0.62 + 0.38 * (0.5 + 0.5 * sin(t * 3.1)) : 0.8
         let flicker = moving ? 0.78 + 0.22 * abs(sin(t * 13) * sin(t * 8.2)) : 1
         return (markSize * 0.09, markSize * 0.34 * beat, 0.95 * flicker, 0.82 * beat)
@@ -149,8 +149,8 @@ private struct Shimmer: View {
     }
 }
 
-/// Orange energy around the Cursor cube: a core in the cutout, a sweeping arc, and a few embers.
-private struct CursorEnergy: View {
+/// Orange energy around the Grok Build cube: a core in the cutout, a sweeping arc, and a few embers.
+private struct GrokBuildEnergy: View {
     var t: Double
     var animate: Bool
 
@@ -261,8 +261,8 @@ private struct Clawd: Shape {
     }
 }
 
-/// Cursor's cube mark, from the logo shipped inside the Cursor app (viewBox 0 0 49 56).
-private struct CursorCube: Shape {
+/// Grok Build desktop mark from the original Cursor app (viewBox 0 0 49 56).
+private struct GrokBuildCube: Shape {
     func path(in rect: CGRect) -> Path {
         let box = CGSize(width: 49, height: 56)
         let scale = min(rect.width / box.width, rect.height / box.height)

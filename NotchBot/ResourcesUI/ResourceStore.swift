@@ -89,7 +89,7 @@ final class ResourceStore: ObservableObject {
             var direct: [String: ProcessUsage] = [:]
             for (pid, process) in processes {
                 guard let session = unique[pid],
-                      process.name.localizedCaseInsensitiveContains(session.harness.rawValue) else { continue }
+                      session.harness.matchesProcess(process.name) else { continue }
                 direct[session.id] = process
             }
             alerts = budgets.evaluate(next, history: history, sessions: sessions, direct: direct, jobs: usage)

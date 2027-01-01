@@ -8,7 +8,7 @@ struct PlanUsageView: View {
 
     private var providers: [Harness] {
         let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [Harness.codex, .claude, .cursor].filter { provider in
+        return [Harness.codex, .claude, .grokBuild].filter { provider in
             term.isEmpty || provider.displayName.localizedStandardContains(term) ||
             store.plans.contains { plan in
                 plan.harness == provider && (plan.note?.localizedStandardContains(term) == true ||

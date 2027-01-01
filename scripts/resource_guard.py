@@ -10,7 +10,7 @@ import uuid
 
 ROOT = Path.home() / ".notchbot" / "resources"
 QUEUE = "notchbot-resource"
-RULE = """Use NotchBot on this Mac for substantial local work, including scripts. Leave edits, Git, reads, lint, small unit tests, device queries and remote work unqueued. Use ~/.local/bin/notchbot-resource run --class KIND --agent Cursor --title 'short title' -- COMMAND or a native MCP reservation. Wait locally via poll_slot with waitSeconds=50, repeating only on timeout with the same id. See the notchbot-resource skill. Only the scheduler decides when jobs start."""
+RULE = """Use NotchBot on this Mac for substantial local work, including scripts. Leave edits, Git, reads, lint, small unit tests, device queries and remote work unqueued. Use ~/.local/bin/notchbot-resource run --class KIND --agent 'Grok Build' --title 'short title' -- COMMAND or a native MCP reservation. Wait locally via poll_slot with waitSeconds=50, repeating only on timeout with the same id. See the notchbot-resource skill. Only the scheduler decides when jobs start."""
 
 
 def classify(argv):
@@ -181,6 +181,10 @@ def reservation(agent, data, tool, post):
 
 
 def evaluate(agent, data):
+    # Older Desktop hooks and outstanding MCP receipts use the original key.
+    if agent == "Grok Build":
+        agent = "Cursor"
+    agent_arg = shlex.quote("Grok Build" if agent == "Cursor" else agent)
     event = data.get("hook_event_name", "PreToolUse")
     if event == "sessionStart":
         return {"additional_context": RULE}
@@ -215,7 +219,7 @@ def evaluate(agent, data):
         if not wrong and (held in ("heavy", kind) or (held and kind == "build")):
             continue
         reason = (f"NotchBot requires class {kind}. Use ~/.local/bin/notchbot-resource run --class {kind} "
-                  f"--agent {agent} --title 'short title' -- COMMAND. For native tools request_slot, poll_slot with waitSeconds=50 "
+                  f"--agent {agent_arg} --title 'short title' -- COMMAND. For native tools request_slot, poll_slot with waitSeconds=50 "
                   "until granted in this session, then release_slot after cleanup. Never nest slots. "
                   "If the native receipt is unavailable, release the unused reservation and use the CLI wrapper.")
         if agent == "Cursor":

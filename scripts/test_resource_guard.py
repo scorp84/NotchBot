@@ -35,8 +35,8 @@ class GuardTests(unittest.TestCase):
         ]:
             with self.subTest(command=command):
                 self.assertEqual(list(guard.shell_jobs(command))[0][0], kind)
-                for agent in ("Codex", "Claude", "Cursor"):
-                    data = (dict(command=command, hook_event_name="beforeShellExecution") if agent == "Cursor"
+                for agent in ("Codex", "Claude", "Grok Build"):
+                    data = (dict(command=command, hook_event_name="beforeShellExecution") if agent == "Grok Build"
                             else dict(tool_name="Bash", tool_input=dict(command=command)))
                     result = guard.evaluate(agent, data)
                     self.assertIn("deny", json.dumps(result))
@@ -58,22 +58,22 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual(list(guard.shell_jobs(command)), [])
 
     def test_session_binding(self):
-        for agent in ("Codex", "Claude", "Cursor"):
+        for agent in ("Codex", "Claude", "Grok Build"):
             uid = str(uuid.uuid4()).upper()
             job = dict(mode="reservation", state="running", kind="simulator", id=uid,
                        owner=dict(pid=os.getpid()), cancelRequested=False)
             queue = guard.ROOT / "queue.json"
             queue.write_text(json.dumps(dict(jobs=[job])))
-            cursor = agent == "Cursor"
-            session = {"conversation_id" if cursor else "session_id": "ABC"}
+            grok_build = agent == "Grok Build"
+            session = {"conversation_id" if grok_build else "session_id": "ABC"}
             pre = dict(session, tool_name="mcp__XcodeBuildMCP__test_sim")
-            if cursor:
+            if grok_build:
                 pre.update(hook_event_name="beforeMCPExecution", mcp_server_name="XcodeBuildMCP", tool_name="test_sim")
             self.assertTrue(guard.evaluate(agent, pre))
             payload = dict(content=[dict(type="text", text=json.dumps(dict(job=job, granted=True)))])
             post = dict(session, tool_name="mcp__notchbot_resource__poll_slot", hook_event_name="PostToolUse",
                         tool_response=payload, tool_input={"id":uid})
-            if cursor:
+            if grok_build:
                 post = dict(session, tool_name="poll_slot", mcp_server_name="notchbot-resource",
                             hook_event_name="afterMCPExecution", result_json=json.dumps(payload))
             guard.evaluate(agent, post)
@@ -81,7 +81,7 @@ class GuardTests(unittest.TestCase):
             for receipt in guard.ROOT.glob("grant-*"):
                 receipt.unlink()
             compact = dict(content=[dict(type="text", text=json.dumps(dict(id=uid, granted=True, state="running")))])
-            if cursor:
+            if grok_build:
                 post.update(result_json=json.dumps(compact))
             else:
                 post.update(tool_response=compact)

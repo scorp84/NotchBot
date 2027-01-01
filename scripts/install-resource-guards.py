@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -24,14 +25,14 @@ END = "<!-- notchbot-resource:end -->"
 CLIENTS = {
     "Codex": (".codex/AGENTS.md", ".codex/hooks.json", ".codex/config.toml"),
     "Claude": (".claude/CLAUDE.md", ".claude/settings.json", ".claude.json"),
-    "Cursor": (".cursor/rules/notchbot-resource.mdc", ".cursor/hooks.json", ".cursor/mcp.json"),
+    "Grok Build": (".cursor/rules/notchbot-resource.mdc", ".cursor/hooks.json", ".cursor/mcp.json"),
 }
 HEADER = "---\ndescription: Shared Mac resource scheduling\nalwaysApply: true\n---\n"
 SERVER = {"command": str(CLI), "args": ["mcp"]}
 
 
 def rules(text, agent, remove):
-    block = START + "\n" + RULE.replace("--agent AGENT", "--agent " + agent) + "\n" + END
+    block = START + "\n" + RULE.replace("--agent AGENT", "--agent " + shlex.quote(agent)) + "\n" + END
     if START in text or END in text:
         if text.count(START) != 1 or text.count(END) != 1 or text.index(START) > text.index(END):
             raise ValueError(f"Check the NotchBot rule markers for {agent}.")
@@ -41,17 +42,17 @@ def rules(text, agent, remove):
         return prefix + block + suffix
     if remove:
         return text
-    if agent == "Cursor":
+    if agent == "Grok Build":
         if text:
-            raise ValueError("A custom Cursor rule already uses the name notchbot-resource.mdc.")
+            raise ValueError("A custom Grok Build rule already uses the name notchbot-resource.mdc.")
         text = HEADER
     return text + "\n\n" + block + "\n"
 
 
 def hook_config(config, agent, remove):
     hooks = config.setdefault("hooks", {})
-    command = f'/usr/bin/python3 -IS "$HOME/.notchbot/resource_guard.py" {agent}'
-    if agent == "Cursor":
+    command = f'/usr/bin/python3 -IS "$HOME/.notchbot/resource_guard.py" {shlex.quote(agent)}'
+    if agent == "Grok Build":
         entries = {event: {"command": command, "timeout": 5} for event in
                    ("beforeShellExecution", "beforeMCPExecution", "afterMCPExecution", "sessionStart")}
     else:
@@ -63,6 +64,16 @@ def hook_config(config, agent, remove):
         group = hooks.get(event, [])
         if not isinstance(group, list):
             raise ValueError(f"Unexpected {event} hooks for {agent}.")
+        if agent == "Grok Build":
+            # Migrate only the exact command installed by previous builds.
+            legacy = dict(item, command=command.removesuffix("'Grok Build'") + "Cursor")
+            if legacy in group:
+                if remove or item in group:
+                    group.remove(legacy)
+                    if not group:
+                        del hooks[event]
+                else:
+                    group[group.index(legacy)] = item
         if remove:
             if item in group:
                 group.remove(item)
@@ -180,7 +191,7 @@ def install(agents, remove=False):
         old = read(instructions)
         if old is not None or not remove:
             text = rules((old or b"").decode(), agent, remove)
-            if remove and agent == "Cursor" and text == HEADER:
+            if remove and agent == "Grok Build" and text == HEADER:
                 text = ""
             changes[instructions] = (old, text.encode() if text else None)
         for path in (server, settings):
@@ -191,7 +202,7 @@ def install(agents, remove=False):
                 new = mcp_toml((raw or b"").decode(), remove).encode()
             else:
                 config = json.loads(raw) if raw is not None else {}
-                if path == settings and agent == "Cursor":
+                if path == settings and agent == "Grok Build":
                     config.setdefault("version", 1)
                 before = json.dumps(config)
                 if remove and ("hooks" if path == settings else "mcpServers") not in config:
@@ -214,8 +225,9 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     remove = args[:1] == ["--remove"]
     agents = args[1:] if remove else args
+    agents = list(dict.fromkeys("Grok Build" if name == "Cursor" else name for name in agents))
     if not agents or not set(agents).issubset(CLIENTS):
-        sys.exit("Choose one or more agents: Codex Claude Cursor")
+        sys.exit("Choose one or more agents: Codex, Claude, Grok Build")
     try:
         install(agents, remove)
     except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as error:

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Installs the hook bridge that lets Cursor (activity) and Claude Code (permission
+/// Installs the hook bridge that lets Grok Build (activity) and Claude Code (permission
 /// prompts) report to NotchBot.
 ///
 /// The bridge is a small shell script in `~/.notchbot/` that appends every hook
@@ -11,15 +11,15 @@ enum HookInstaller {
     static let dir = FileUtil.home.appendingPathComponent(".notchbot")
     static let scriptURL = dir.appendingPathComponent("notchbot-hook")
     static let eventsURL = dir.appendingPathComponent("events.jsonl")
-    static let cursorHooksURL = FileUtil.home.appendingPathComponent(".cursor/hooks.json")
+    static let grokBuildHooksURL = FileUtil.home.appendingPathComponent(".cursor/hooks.json")
     static let claudeSettingsURL = FileUtil.home.appendingPathComponent(".claude/settings.json")
 
-    static let cursorEvents = [
+    static let grokBuildEvents = [
         "sessionStart", "sessionEnd", "beforeSubmitPrompt", "stop",
         "postToolUse", "afterShellExecution", "afterFileEdit", "afterMCPExecution",
         "afterAgentThought", "afterAgentResponse",
-        // A "before" with no matching "after" for a while usually means Cursor is asking for approval.
-        // The bridge answers {} here, which Cursor treats as "no opinion": its own approval flow is unchanged.
+        // A "before" with no matching "after" for a while usually means Grok Build is asking for approval.
+        // The bridge answers {} here, which Grok Build treats as "no opinion": its own approval flow is unchanged.
         "beforeShellExecution", "beforeMCPExecution",
     ]
 
@@ -55,26 +55,26 @@ enum HookInstaller {
         }
     }
 
-    static var isCursorInstalled: Bool {
-        guard let text = try? String(contentsOf: cursorHooksURL, encoding: .utf8) else { return false }
+    static var isGrokBuildInstalled: Bool {
+        guard let text = try? String(contentsOf: grokBuildHooksURL, encoding: .utf8) else { return false }
         return text.contains("notchbot-hook")
     }
 
-    static var isCursorPresent: Bool {
+    static var isGrokBuildPresent: Bool {
         FileManager.default.fileExists(atPath: FileUtil.home.appendingPathComponent(".cursor").path)
     }
 
-    /// Whether the installed Cursor hooks cover every event this version listens to.
-    static var cursorHasAllEvents: Bool {
-        guard let text = try? String(contentsOf: cursorHooksURL, encoding: .utf8) else { return false }
-        return cursorEvents.allSatisfy { text.contains("notchbot-hook' cursor \($0)") }
+    /// Whether the installed Grok Build hooks cover every event this version listens to.
+    static var grokBuildHasAllEvents: Bool {
+        guard let text = try? String(contentsOf: grokBuildHooksURL, encoding: .utf8) else { return false }
+        return grokBuildEvents.allSatisfy { text.contains("notchbot-hook' cursor \($0)") }
     }
 
-    static func installCursor() throws {
+    static func installGrokBuild() throws {
         prepare()
-        var root = try readCursorHooks()
+        var root = try readGrokBuildHooks()
         var hooks = root["hooks"] as? [String: Any] ?? [:]
-        for event in cursorEvents {
+        for event in grokBuildEvents {
             var entries = (hooks[event] as? [[String: Any]] ?? []).filter { !isOurs($0) }
             entries.append([
                 "command": "'\(scriptURL.path)' cursor \(event)",
@@ -84,11 +84,11 @@ enum HookInstaller {
         }
         root["hooks"] = hooks
         if root["version"] == nil { root["version"] = 1 }
-        try writeCursorHooks(root)
+        try writeGrokBuildHooks(root)
     }
 
-    static func uninstallCursor() throws {
-        var root = try readCursorHooks()
+    static func uninstallGrokBuild() throws {
+        var root = try readGrokBuildHooks()
         guard var hooks = root["hooks"] as? [String: Any] else { return }
         for (event, value) in hooks {
             guard let entries = value as? [[String: Any]] else { continue }
@@ -96,7 +96,7 @@ enum HookInstaller {
             hooks[event] = kept.isEmpty ? nil : kept
         }
         root["hooks"] = hooks
-        try writeCursorHooks(root)
+        try writeGrokBuildHooks(root)
     }
 
     private static func isOurs(_ entry: [String: Any]) -> Bool {
@@ -138,12 +138,12 @@ enum HookInstaller {
         (group["hooks"] as? [[String: Any]])?.contains(where: isOurs) == true
     }
 
-    private static func readCursorHooks() throws -> [String: Any] {
-        try readJSONObject(cursorHooksURL, empty: ["version": 1, "hooks": [String: Any]()])
+    private static func readGrokBuildHooks() throws -> [String: Any] {
+        try readJSONObject(grokBuildHooksURL, empty: ["version": 1, "hooks": [String: Any]()])
     }
 
-    private static func writeCursorHooks(_ root: [String: Any]) throws {
-        try writeJSONObject(root, to: cursorHooksURL, backupName: "hooks.json.notchbot-backup")
+    private static func writeGrokBuildHooks(_ root: [String: Any]) throws {
+        try writeJSONObject(root, to: grokBuildHooksURL, backupName: "hooks.json.notchbot-backup")
     }
 
     // MARK: JSON files

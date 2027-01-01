@@ -15,7 +15,7 @@ enum AppLauncher {
             if s.host?.localizedCaseInsensitiveContains("desktop") == true || s.host == nil {
                 openApp(s.harness.bundleID)
             }
-        case .cursor:
+        case .grokBuild:
             guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: s.harness.bundleID) else { return }
             let config = NSWorkspace.OpenConfiguration()
             if let cwd = s.cwd {

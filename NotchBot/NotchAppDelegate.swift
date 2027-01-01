@@ -59,13 +59,13 @@ import ServiceManagement
     /// `NotchBot --dump` prints what the monitors see, for debugging detection.
     private func dumpAndExit() {
         HookInstaller.prepare()
-        let monitors: [AgentMonitor] = [ClaudeMonitor(), CodexMonitor(), CursorMonitor()]
+        let monitors: [AgentMonitor] = [ClaudeMonitor(), CodexMonitor(), GrokBuildMonitor()]
         let now = Date()
         for s in monitors.flatMap({ $0.poll(now: now) }).sorted(by: { $0.lastActivity > $1.lastActivity }) {
             let since = s.workingSince.map { Fmt.duration(now.timeIntervalSince($0)) } ?? "-"
             print("[\(s.harness.displayName)] \(s.state.label.padding(toLength: 9, withPad: " ", startingAt: 0)) \(since.padding(toLength: 7, withPad: " ", startingAt: 0)) \(s.project) — \(s.title.clipped(50)) | \(s.activity ?? "") \(s.helpers > 0 ? "(+\(s.helpers) helpers)" : "")")
         }
-        print("cursor hooks installed: \(HookInstaller.isCursorInstalled) (all events: \(HookInstaller.cursorHasAllEvents))")
+        print("Grok Build hooks installed: \(HookInstaller.isGrokBuildInstalled) (all events: \(HookInstaller.grokBuildHasAllEvents))")
         print("claude hook installed: \(HookInstaller.isClaudeInstalled)")
         for plan in PlanUsageMonitor().poll(now: now) {
             let windows = plan.windows.map { "\($0.label) \(Int($0.percent.rounded()))%" }.joined(separator: ", ")
@@ -116,10 +116,10 @@ import ServiceManagement
         menu.addItem(item("Set Up Agent Queue…", #selector(setUpAgentQueue)))
         menu.addItem(.separator())
 
-        if store.cursorConnected {
-            menu.addItem(item("Disconnect Cursor Hooks", #selector(disconnectCursor)))
+        if store.grokBuildConnected {
+            menu.addItem(item("Disconnect Grok Build Hooks", #selector(disconnectGrokBuild)))
         } else {
-            menu.addItem(item("Connect Cursor…", #selector(connectCursor)))
+            menu.addItem(item("Connect Grok Build…", #selector(connectGrokBuild)))
         }
         if store.claudeConnected {
             menu.addItem(item("Disconnect Claude Approvals", #selector(disconnectClaude)))
@@ -167,9 +167,9 @@ import ServiceManagement
     @objc func showAgents() { notchWindow?.open(.agents) }
     @objc func toggleSounds() { store.soundsOn.toggle() }
     @objc func togglePeek() { store.peekOnFinish.toggle() }
-    @objc func disconnectCursor() { store.disconnectCursor() }
+    @objc func disconnectGrokBuild() { store.disconnectGrokBuild() }
 
-    @objc func connectCursor() { store.connectCursor() }
+    @objc func connectGrokBuild() { store.connectGrokBuild() }
     @objc func connectClaude() { store.connectClaude() }
     @objc func disconnectClaude() { store.disconnectClaude() }
 

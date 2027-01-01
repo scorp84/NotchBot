@@ -1,20 +1,20 @@
 import AppKit
 
-/// Watches Cursor agent chats (IDE and cursor-agent CLI) through Cursor hooks.
+/// Watches Grok Build agent chats (IDE and cursor-agent CLI) through Grok Build hooks.
 ///
-/// Cursor doesn't leave a readable live status on disk, so NotchBot registers a
+/// Grok Build doesn't leave a readable live status on disk, so NotchBot registers a
 /// tiny bridge script in `~/.cursor/hooks.json` (see `HookInstaller`). Each hook
 /// call appends the payload to `~/.notchbot/events.jsonl`, which we tail here.
-final class CursorMonitor: AgentMonitor {
-    let harness = Harness.cursor
-    static let bundleID = Harness.cursor.bundleID
+final class GrokBuildMonitor: AgentMonitor {
+    let harness = Harness.grokBuild
+    static let bundleID = Harness.grokBuild.bundleID
 
     private let events = HookEventReader(agent: "cursor")
     private var wasRunning = false
     private var sessions: [String: AgentSession] = [:]
     /// Shell / MCP calls announced by a "before" hook that haven't reported back yet.
     private var pending: [String: Date] = [:]
-    /// Cursor asks before running most commands; a call still pending after this long is probably waiting on you.
+    /// Grok Build asks before running most commands; a call still pending after this long is probably waiting on you.
     private let approvalGuess: TimeInterval = 8
 
     func poll(now: Date) -> [AgentSession] {
@@ -28,16 +28,16 @@ final class CursorMonitor: AgentMonitor {
         }
         sessions = sessions.filter { now.timeIntervalSince($0.value.lastActivity) < 3 * 3600 }
 
-        // Cursor just quit → its IDE chats can't be running anymore (cursor-agent CLI chats keep going).
-        let cursorRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
-        if wasRunning, !cursorRunning {
+        // Grok Build just quit → its IDE chats can't be running anymore (cursor-agent CLI chats keep going).
+        let grokBuildRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
+        if wasRunning, !grokBuildRunning {
             for (id, s) in sessions where s.state != .idle {
                 sessions[id]?.state = .idle
                 sessions[id]?.activity = nil
                 sessions[id]?.lastEnd = .interrupted  // we never saw it end: don't claim it finished
             }
         }
-        wasRunning = cursorRunning
+        wasRunning = grokBuildRunning
 
         // A chat that was opened but never prompted isn't worth a row.
         return sessions.values.filter { $0.title != "New chat" || $0.state != .idle }.map { s in
@@ -70,9 +70,9 @@ final class CursorMonitor: AgentMonitor {
 
         var s = sessions[id] ?? AgentSession(
             id: id,
-            harness: .cursor,
+            harness: .grokBuild,
             title: "New chat",
-            project: cwd?.lastPathComponent ?? "Cursor",
+            project: cwd?.lastPathComponent ?? harness.displayName,
             cwd: cwd,
             state: .idle,
             lastActivity: ts,

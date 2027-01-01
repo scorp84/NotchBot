@@ -2,7 +2,9 @@ import SwiftUI
 
 /// The agent harnesses NotchBot knows how to watch.
 enum Harness: String, CaseIterable, Identifiable {
-    case claude, codex, cursor
+    case claude, codex
+    // Desktop hooks, config directories and persisted provider IDs keep the original key.
+    case grokBuild = "cursor"
 
     var id: String { rawValue }
 
@@ -10,8 +12,22 @@ enum Harness: String, CaseIterable, Identifiable {
         switch self {
         case .claude: return "Claude"
         case .codex: return "Codex"
-        case .cursor: return "Cursor"
+        case .grokBuild: return "Grok Build"
         }
+    }
+
+    /// Jobs from older helpers and usage snapshots may use the previous name.
+    static func named(_ name: String) -> Harness? {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch key {
+        case "grok build", "grok-build", "grokbuild", "grok_build": return .grokBuild
+        default: return Harness(rawValue: key)
+        }
+    }
+
+    func matchesProcess(_ name: String) -> Bool {
+        name.localizedCaseInsensitiveContains(rawValue) ||
+            (self == .grokBuild && name.localizedCaseInsensitiveContains(displayName))
     }
 
     /// Bundle id of the app that hosts this harness, used to focus it.
@@ -19,7 +35,7 @@ enum Harness: String, CaseIterable, Identifiable {
         switch self {
         case .claude: return "com.anthropic.claudefordesktop"
         case .codex: return "com.openai.codex"
-        case .cursor: return "com.todesktop.230313mzl4w4u92"
+        case .grokBuild: return "com.todesktop.230313mzl4w4u92"
         }
     }
 
@@ -27,7 +43,7 @@ enum Harness: String, CaseIterable, Identifiable {
         switch self {
         case .claude: return Color(red: 0.89, green: 0.50, blue: 0.36)  // warm terracotta
         case .codex: return Color(red: 0.40, green: 0.66, blue: 1.00)   // sky blue
-        case .cursor: return Color(red: 0.74, green: 0.58, blue: 1.00)  // lavender
+        case .grokBuild: return Color(red: 0.74, green: 0.58, blue: 1.00)  // lavender
         }
     }
 }
@@ -90,7 +106,7 @@ struct AgentSession: Identifiable, Equatable {
     var host: String?
     /// How the last turn ended. Only meaningful once the session is idle.
     var lastEnd: TurnEnd = .completed
-    /// `waiting` inferred from silence rather than reported (Cursor approvals): shown, but no sound or banner.
+    /// `waiting` inferred from silence rather than reported (Grok Build approvals): shown, but no sound or banner.
     var guessedWait = false
 }
 

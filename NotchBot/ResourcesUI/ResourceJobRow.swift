@@ -41,10 +41,10 @@ struct ResourceJobRow: View {
     }
 
     private var harness: Harness? {
-        Harness.allCases.first { job.agent.localizedCaseInsensitiveContains($0.rawValue) }
+        Harness.named(job.agent) ?? Harness.allCases.first { $0.matchesProcess(job.agent) }
     }
 
-    private var waitingMetadata: String { [job.project, job.agent, !job.hasProfile || compact ? "" : store.snapshot?.queue.budget(for: job).label ?? ""].joinedQueueMetadata }
+    private var waitingMetadata: String { [job.project, job.agentDisplayName, !job.hasProfile || compact ? "" : store.snapshot?.queue.budget(for: job).label ?? ""].joinedQueueMetadata }
 
     private var waitingDetail: String {
         [job.priorityChange?.message, reason].compactMap { $0 }.joinedQueueMetadata
@@ -165,7 +165,7 @@ struct ResourceJobRow: View {
             Text(job.title).font(.system(size: compact ? 14 : 15, weight: .semibold)).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 14) {
-                Text(position == nil ? [job.project, job.agent, job.isReservation ? "MCP slot" : ""].joinedQueueMetadata : waitingMetadata)
+                Text(position == nil ? [job.project, job.agentDisplayName, job.isReservation ? "MCP slot" : ""].joinedQueueMetadata : waitingMetadata)
                     .foregroundStyle(QueueDisplay.sub).lineLimit(1).truncationMode(.middle)
                 if job.state == .running {
                     Spacer(minLength: 0)

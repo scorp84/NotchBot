@@ -7,9 +7,9 @@ final class AgentStore: ObservableObject {
     @Published private(set) var sessions: [AgentSession] = []
     @Published private(set) var completedToday = 0
     @Published private(set) var workedToday: TimeInterval = 0
-    @Published private(set) var cursorConnected = HookInstaller.isCursorInstalled
+    @Published private(set) var grokBuildConnected = HookInstaller.isGrokBuildInstalled
     @Published private(set) var claudeConnected = HookInstaller.isClaudeInstalled
-    /// Plan windows read from local snapshots (Claude, Codex, Cursor).
+    /// Plan windows read from local snapshots (Claude, Codex, Grok Build).
     @Published private(set) var plans: [PlanUsage] = []
     @Published private(set) var now = Date()
 
@@ -19,7 +19,7 @@ final class AgentStore: ObservableObject {
     /// Fired on the main thread for things worth popping the notch open for.
     var onPeek: ((PeekEvent) -> Void)?
 
-    private let monitors: [AgentMonitor] = [ClaudeMonitor(), CodexMonitor(), CursorMonitor()]
+    private let monitors: [AgentMonitor] = [ClaudeMonitor(), CodexMonitor(), GrokBuildMonitor()]
     private let usage = PlanUsageMonitor()
     private let queue = DispatchQueue(label: "notchbot.poll", qos: .utility)
     private var timer: DispatchSourceTimer?
@@ -45,7 +45,7 @@ final class AgentStore: ObservableObject {
     func start() {
         HookInstaller.prepare()
         // Older installs miss the events behind the approval guess; same consent, so top them up.
-        if HookInstaller.isCursorInstalled, !HookInstaller.cursorHasAllEvents { try? HookInstaller.installCursor() }
+        if HookInstaller.isGrokBuildInstalled, !HookInstaller.grokBuildHasAllEvents { try? HookInstaller.installGrokBuild() }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now(), repeating: 1.0, leeway: .milliseconds(150))
         t.setEventHandler { [weak self] in
@@ -165,34 +165,34 @@ final class AgentStore: ObservableObject {
         previous = next
         primed = true
         if list != sessions { sessions = list }
-        let connected = HookInstaller.isCursorInstalled
-        if connected != cursorConnected { cursorConnected = connected }
+        let connected = HookInstaller.isGrokBuildInstalled
+        if connected != grokBuildConnected { grokBuildConnected = connected }
         let claude = HookInstaller.isClaudeInstalled
         if claude != claudeConnected { claudeConnected = claude }
     }
 
-    // MARK: - Cursor hooks
+    // MARK: - Grok Build hooks
 
     /// Asks first: this edits the user's ~/.cursor/hooks.json.
-    func connectCursor() {
+    func connectGrokBuild() {
         let alert = NSAlert()
-        alert.messageText = "Connect Cursor?"
-        alert.informativeText = "NotchBot will add a small hook bridge to ~/.cursor/hooks.json so Cursor can report agent activity. Your existing hooks are kept and a backup is saved as hooks.json.notchbot-backup. Restart Cursor afterwards."
+        alert.messageText = "Connect Grok Build?"
+        alert.informativeText = "NotchBot will add a small hook bridge to ~/.cursor/hooks.json so Grok Build can report agent activity. Your existing hooks are kept and a backup is saved as hooks.json.notchbot-backup. Restart Grok Build afterwards."
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
-            try HookInstaller.installCursor()
-            cursorConnected = true
+            try HookInstaller.installGrokBuild()
+            grokBuildConnected = true
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
-    func disconnectCursor() {
-        try? HookInstaller.uninstallCursor()
-        cursorConnected = HookInstaller.isCursorInstalled
+    func disconnectGrokBuild() {
+        try? HookInstaller.uninstallGrokBuild()
+        grokBuildConnected = HookInstaller.isGrokBuildInstalled
     }
 
     // MARK: - Claude hooks

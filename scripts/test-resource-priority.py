@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix="notchbot-priority-") as directory:
     assert not state()["jobs"] and (Path(directory) / "queue.lock").exists()
     cli("pause")
     marker = Path(directory) / "render-started"
-    render = subprocess.Popen([binary, "run", "--class", "render", "--agent", "Cursor", "--title", "Reel",
+    render = subprocess.Popen([binary, "run", "--class", "render", "--agent", "Grok Build", "--title", "Reel",
                                "--wait-timeout", "45", "--", "/usr/bin/touch", str(marker)],
                               stderr=subprocess.PIPE, text=True, env=env)
     server = subprocess.Popen([binary, "mcp"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

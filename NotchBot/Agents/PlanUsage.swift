@@ -38,7 +38,7 @@ struct PlanUsage: Identifiable, Equatable {
 ///   The desktop app also appends newer samples to `plan-usage-history.json`.
 /// - Codex appends `rate_limits` on every `token_count` event in the rollout.
 /// - When the VibeTV companion has a newer `provider-snapshots.json`, that reading
-///   wins. It is the only local place Cursor's plan percent is written down.
+///   wins. It is the only local place Grok Build's plan percent is written down.
 final class PlanUsageMonitor {
     private let claudeURL = FileUtil.home.appendingPathComponent(".claude.json")
     private let claudeHistoryURL = FileUtil.home.appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
@@ -60,7 +60,7 @@ final class PlanUsageMonitor {
         var plans: [PlanUsage] = []
         if let claude = freshest(snap[.claude], claude(now: now))?.live(now: now) { plans.append(claude) }
         if let codex = freshest(snap[.codex], codex(now: now))?.live(now: now) { plans.append(codex) }
-        if let cursor = snap[.cursor]?.live(now: now) { plans.append(cursor) }
+        if let grokBuild = snap[.grokBuild]?.live(now: now) { plans.append(grokBuild) }
         return plans
     }
 
@@ -191,7 +191,7 @@ final class PlanUsageMonitor {
 
     // MARK: - Companion snapshot
 
-    /// VibeTV writes one reading per provider. Cursor never writes its own.
+    /// VibeTV writes one reading per provider. Grok Build never writes its own.
     private func snapshot() -> [Harness: PlanUsage] {
         guard let mtime = FileUtil.mtime(snapshotURL) else { return [:] }
         if mtime == snapshotMtime { return snapshotPlans }
@@ -204,7 +204,7 @@ final class PlanUsageMonitor {
         var plans: [Harness: PlanUsage] = [:]
         for provider in providers {
             guard let name = provider["provider"] as? String,
-                  let harness = Harness(rawValue: name) else { continue }
+                  let harness = Harness.named(name) else { continue }
             let asOf = FileUtil.date(provider["collectedAt"] as? String) ?? mtime
             let windows = Self.snapshotWindows(provider, asOf: asOf)
             guard !windows.isEmpty else { continue }
@@ -236,7 +236,7 @@ final class PlanUsageMonitor {
                 label: snapshotLabel(id: id, name: name, minutes: minutes)
             ))
         }
-        // "Total" repeats the Cursor plan window. Keep the plan bar.
+        // "Total" repeats the Grok Build plan window. Keep the plan bar.
         if let plan = windows.first(where: { $0.label == "plan" }),
            windows.contains(where: { $0.label == "all" && abs($0.percent - plan.percent) < 1 }) {
             windows.removeAll { $0.label == "all" }
@@ -247,9 +247,9 @@ final class PlanUsageMonitor {
     private static func snapshotLabel(id: String, name: String, minutes: Int?) -> String {
         let key = id + " " + name
         if key.contains("third") { return "3rd" }
+        if Harness.named(name) == .grokBuild { return "plan" }
         if key.contains("grok") { return "grok" }
         if key.contains("fable") { return "fable" }
-        if name == "cursor" { return "plan" }
         if name == "total" { return "all" }
         if name == "session" { return "5h" }
         if name == "weekly" { return "week" }
@@ -261,7 +261,9 @@ final class PlanUsageMonitor {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed.lowercased().hasPrefix("cursor ") { return String(trimmed.dropFirst(7)) }
+        for prefix in ["cursor ", "grok build "] where trimmed.lowercased().hasPrefix(prefix) {
+            return String(trimmed.dropFirst(prefix.count))
+        }
         return trimmed
     }
 

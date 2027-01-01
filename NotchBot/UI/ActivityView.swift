@@ -109,7 +109,7 @@ struct ActivityView: View {
             if !visibleRecent.isEmpty {
                 recentSessions(visibleRecent, expand: active.isEmpty || !query.isEmpty)
             }
-            if query.isEmpty, !store.cursorConnected || !store.claudeConnected { connections }
+            if query.isEmpty, !store.grokBuildConnected || !store.claudeConnected { connections }
         }
     }
 
@@ -332,7 +332,7 @@ struct ActivityView: View {
 
     private func jobDetail(_ link: ActivityJobLink, usage: JobUsage?, branched: Bool) -> String? {
         if !branched {
-            let owner = [link.job.project, link.job.agent].filter { !$0.isEmpty }.joined(separator: " · ")
+            let owner = [link.job.project, link.job.agentDisplayName].filter { !$0.isEmpty }.joined(separator: " · ")
             let attribution = link.ambiguous ? "Multiple matching sessions" : "No matching active session"
             return [attribution, link.reason, owner.isEmpty ? nil : owner].compactMap { $0 }.joined(separator: " · ")
         }
@@ -373,8 +373,8 @@ struct ActivityView: View {
 
     private var connections: some View {
         HStack(spacing: 14) {
-            if !store.cursorConnected {
-                Button("Connect Cursor…") { store.connectCursor() }
+            if !store.grokBuildConnected {
+                Button("Connect Grok Build…") { store.connectGrokBuild() }
                     .help("Adds NotchBot's hook bridge to ~/.cursor/hooks.json (a backup is saved first)")
             }
             if !store.claudeConnected {
@@ -392,7 +392,7 @@ struct ActivityView: View {
     }
 
     private func matches(_ job: ResourceJob) -> Bool {
-        matches([job.project, job.title, job.agent])
+        matches([job.project, job.title, job.agent, job.agentDisplayName])
     }
 
     private func matches(_ fields: [String]) -> Bool {

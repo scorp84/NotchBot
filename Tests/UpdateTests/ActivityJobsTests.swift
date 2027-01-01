@@ -6,21 +6,36 @@ final class ActivityJobsTests: XCTestCase {
     func testLinksRequireBothHarnessAndProjectAndRetainQueuePositions() throws {
         let render = try job("Render", agent: " codex ", project: "Project A", state: .running)
         let external = try job("Sync", agent: "CLI", project: "Project A")
-        let test = try job("Test", agent: "Cursor", project: "Project B")
-        let done = try job("Old test", agent: "Cursor", project: "Project B", state: .completed)
+        let test = try job("Test", agent: "Grok Build", project: "Project B")
+        let done = try job("Old test", agent: "Grok Build", project: "Project B", state: .completed)
         var queue = QueueState()
         queue.jobs = [render, external, test, done]
         queue.paused = true
 
         let links = ActivityJobLink.links(for: queue, metrics: metrics, sessions: [
             session("a", harness: .codex, project: "project a"),
-            session("b", harness: .cursor, project: "Project B", state: .waiting),
+            session("b", harness: .grokBuild, project: "Project B", state: .waiting),
         ])
         XCTAssertEqual(links.map(\.id), [render.id, external.id, test.id])
         XCTAssertEqual(links.map(\.sessionID), ["a", nil, "b"])
         XCTAssertEqual(links.map(\.position), [nil, 1, 2])
         XCTAssertEqual(links.map(\.reason), [nil, "Queue paused", "Queue paused"])
         XCTAssertFalse(links[1].ambiguous)
+    }
+
+    func testGrokBuildNamesLinkExistingJobsWithoutRelabelingOtherAgents() throws {
+        let session = session("g", harness: .grokBuild, project: "Studio")
+        var queue = QueueState()
+        queue.jobs = try ["Cursor", "Grok Build", "grok-build", "GrokBuild", "Custom"].map {
+            try job("Render", agent: $0, project: "Studio")
+        }
+        let links = ActivityJobLink.links(for: queue, metrics: metrics, sessions: [session])
+        XCTAssertEqual(links.map(\.sessionID), ["g", "g", "g", "g", nil])
+        XCTAssertEqual(queue.jobs.map(\.agentDisplayName), ["Grok Build", "Grok Build", "Grok Build", "Grok Build", "Custom"])
+        XCTAssertTrue(Harness.grokBuild.matchesProcess("Cursor Helper"))
+        XCTAssertTrue(Harness.grokBuild.matchesProcess("Grok Build"))
+        XCTAssertFalse(Harness.grokBuild.matchesProcess("Grok Bot"))
+        XCTAssertEqual(Harness.grokBuild.rawValue, "cursor")
     }
 
     func testTwoActiveConversationsRemainAmbiguousUnlessJobSpecifiesWorkspace() throws {

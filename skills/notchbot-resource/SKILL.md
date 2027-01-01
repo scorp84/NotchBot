@@ -5,7 +5,7 @@ description: Coordinate resource-intensive local Mac work through the shared Not
 
 # NotchBot Resource Queue
 
-Use the shared queue before heavy local work so other Claude, Codex and Cursor
+Use the shared queue before heavy local work so other Claude Code, Codex and Grok Build
 sessions do not collide. Normal lightweight development continues without a slot. Reads, edits, Git,
 lint, focused small unit tests, single screenshots, device queries and remote
 jobs stay outside the queue. Submit heavy jobs as soon as ready and let the

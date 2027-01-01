@@ -188,7 +188,7 @@ extension QueueTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let queue = ResourceQueue(directory: dir)
         let owner = try XCTUnwrap(ProcessIdentity.identify(getpid()))
-        let render = ResourceJob(title: "Reel", agent: "Cursor", project: "A", kind: .render, owner: owner)
+        let render = ResourceJob(title: "Reel", agent: "Grok Build", project: "A", kind: .render, owner: owner)
         let test = ResourceJob(title: "Release", agent: "Codex", project: "B", kind: .emulator, owner: owner, mode: .reservation)
         let build = ResourceJob(title: "Build", agent: "Claude", project: "C", kind: .build, owner: owner)
         try queue.setPaused(true)

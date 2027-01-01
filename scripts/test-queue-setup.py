@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="NotchBot test ") as temp:
         assert (result.returncode == 0) == ok, (result.stderr, result.stdout)
         return result.stdout
 
-    clients = ("Codex", "Claude", "Cursor")
+    clients = ("Codex", "Claude", "Grok Build")
     for folder in (".codex", ".claude", ".cursor"):
         (home / folder).mkdir()
     codex = home / ".codex/config.toml"
@@ -40,6 +40,14 @@ with tempfile.TemporaryDirectory(prefix="NotchBot test ") as temp:
     assert codex.read_text().startswith(original)
     setup(*clients)
     assert "Already up to date" in setup(*clients)
+    rule = home / ".cursor/rules/notchbot-resource.mdc"
+    assert "--agent 'Grok Build'" in rule.read_text()
+    hooks = cursor.read_text()
+    assert hooks.count("'Grok Build'") == 4
+    cursor.write_text(hooks.replace("'Grok Build'", "Cursor"))
+    setup("Cursor")
+    assert cursor.read_text() == hooks
+    assert "Already up to date" in setup("Cursor", "Grok Build")
     assert codex.read_text().count("[mcp_servers.notchbot-resource]") == 1
     assert (home / ".agents/skills/notchbot-resource/SKILL.md").exists()
     assert (home / ".local/bin/notchbot-resource").read_bytes() == helper.read_bytes()
@@ -59,6 +67,8 @@ with tempfile.TemporaryDirectory(prefix="NotchBot test ") as temp:
             data = dict(hook_event_name=event, command=cmd, tool_name="Bash", tool_input={"command":cmd})
             out = subprocess.check_output(["/bin/sh","-c",command], input=json.dumps(data), env=env, text=True)
             assert ("deny" in out) == blocked
+            if blocked and event == "beforeShellExecution":
+                assert "--agent 'Grok Build'" in json.loads(out)["agent_message"]
     setup("--remove", *clients)
     assert "notchbot-resource" not in codex.read_text()
     assert (home / ".codex/AGENTS.md").read_text() == "Existing instructions\n"

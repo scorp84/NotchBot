@@ -5,7 +5,7 @@ import SwiftUI
 /// written to an agent's configuration until the user chooses Install.
 @MainActor
 enum QueueSetup {
-    private static let agents: [Harness] = [.codex, .claude, .cursor]
+    private static let agents: [Harness] = [.codex, .claude, .grokBuild]
     private static var window: NSWindow?
     private static let prompted = "resourceQueueSetupOfferedV1"
     private static var installing = false

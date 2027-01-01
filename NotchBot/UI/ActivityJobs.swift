@@ -1,6 +1,10 @@
 import Foundation
 import ResourceCore
 
+extension ResourceJob {
+    var agentDisplayName: String { Harness.named(agent)?.displayName ?? agent }
+}
+
 struct ActivityJobLink: Identifiable {
     let job: ResourceJob
     let sessionID: String?
@@ -25,7 +29,7 @@ struct ActivityJobLink: Identifiable {
         _ job: ResourceJob, position: Int?, reason: String?, sessions: [AgentSession]
     ) -> Self {
         let candidates = sessions.filter {
-            equal(job.agent, $0.harness.displayName) && matchesProject(job.project, session: $0)
+            Harness.named(job.agent) == $0.harness && matchesProject(job.project, session: $0)
         }
         return Self(
             job: job, sessionID: candidates.count == 1 ? candidates.first?.id : nil,
@@ -42,7 +46,7 @@ struct ActivityJobLink: Identifiable {
                 == URL(fileURLWithPath: cwd).standardizedFileURL.path
         }
         // A monitor falls back to the harness name when it has no workspace.
-        if session.cwd == nil, equal(session.project, session.harness.displayName) { return false }
+        if session.cwd == nil, Harness.named(session.project) == session.harness { return false }
         return equal(name, session.project)
     }
 

@@ -119,7 +119,7 @@ struct ResourceManagerView: View {
 
     private func matches(_ job: ResourceJob) -> Bool {
         guard isSearching else { return true }
-        return [job.title, job.agent, job.project, job.kind.rawValue].contains {
+        return [job.title, job.agent, job.agentDisplayName, job.project, job.kind.rawValue].contains {
             $0.localizedStandardContains(query)
         } || store.jobUsage[job.id]?.processes.contains {
             $0.name.localizedStandardContains(query) || String($0.pid).contains(query)

@@ -31,8 +31,8 @@
         },
         {
           "glass" : false,
-          "image-name" : "light-cursor.svg",
-          "name" : "Cursor"
+          "image-name" : "light-grok-build.svg",
+          "name" : "Grok Build"
         },
         {
           "blend-mode" : "plus-lighter",

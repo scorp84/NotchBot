@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as d:
     try:
         render = a.submit("Claude", "render")
         ui = b.submit("Codex", "emulator")
-        other = c.submit("Cursor", "build")
+        other = c.submit("Grok Build", "build")
         a.send("long", "poll_slot", id=render, waitSeconds=50)
         start = time.monotonic()
         b.send(2, "poll_slot", id=ui, waitSeconds=2)
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as d:
         c.send(4, "cancel")
         c.send(5, "job_status", id=other)
         assert c.read(5)["state"] == "cancelled"
-        pending = c.submit("Cursor", "build")
+        pending = c.submit("Grok Build", "build")
         c.send(6, "poll_slot", id=pending, waitSeconds=50)
         c.close()
         assert job(pending)["state"] == "cancelled"
