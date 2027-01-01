@@ -28,6 +28,8 @@ final class GrokBuildMonitor: AgentMonitor {
         }
         sessions = sessions.filter { now.timeIntervalSince($0.value.lastActivity) < 3 * 3600 }
 
+        pending = pending.filter { sessions[$0.key]?.state == .working }
+
         // Grok Build just quit → its IDE chats can't be running anymore (cursor-agent CLI chats keep going).
         let grokBuildRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
         if wasRunning, !grokBuildRunning {

@@ -33,7 +33,7 @@ final class RuntimeStore: ObservableObject {
         defer { busy = false }
         do {
             let scanned = try await Task.detached(priority: .utility) { [queue] in
-                try RuntimeCleanup().scan(queue.snapshot().queue)
+                try RuntimeCleanup().scan(queue.currentState())
             }.value
             rows = monitor.update(scanned, now: Date())
             let live = Set(rows.map(\.id))

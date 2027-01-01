@@ -21,7 +21,7 @@ final class AgentStore: ObservableObject {
 
     private let monitors: [AgentMonitor] = [ClaudeMonitor(), CodexMonitor(), GrokBuildMonitor()]
     private let usage = PlanUsageMonitor()
-    private let queue = DispatchQueue(label: "notchbot.poll", qos: .utility)
+    private let queue = DispatchQueue(label: "notchbot.poll", qos: .utility, autoreleaseFrequency: .workItem)
     private var timer: DispatchSourceTimer?
     private var previous: [String: AgentState] = [:]
     private var workingSince: [String: Date] = [:]
@@ -162,6 +162,7 @@ final class AgentStore: ObservableObject {
                 return $0.lastActivity > $1.lastActivity
             }
         }
+        finished = finished.filter { next[$0.key] != nil && now.timeIntervalSince($0.value.at) < doneWindow }
         previous = next
         primed = true
         if list != sessions { sessions = list }

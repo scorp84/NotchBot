@@ -12,15 +12,19 @@ func serveMCP(queue: ResourceQueue) {
     signal(SIGPIPE, SIG_IGN)
     let waits = MCPWaits(queue: queue, owner: owner)
     defer { waits.disconnect() }
-    for line in AnyIterator({ readLine() }) {
+    while let line = readLine() {
+        autoreleasepool { handle(line) }
+    }
+
+    func handle(_ line: String) {
         guard let bytes = line.data(using: .utf8),
               let request = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let method = request["method"] as? String else { continue }
+              let method = request["method"] as? String else { return }
         let params = request["params"] as? [String: Any] ?? [:]
         if method == "notifications/cancelled", let id = params["requestId"] as? AnyHashable {
             waits.cancel(id)
         }
-        guard let id = request["id"] else { continue }
+        guard let id = request["id"] else { return }
         do {
             let result: [String: Any]
             switch method {
@@ -92,10 +96,11 @@ func serveMCP(queue: ResourceQueue) {
                           let key = id as? AnyHashable else { throw CLIError.usage }
                     if seconds > 0 {
                         try waits.start(key, job: uuid, seconds: seconds)
-                        continue
+                        return
                     }
                     guard !waits.isWaiting(uuid) else { throw QueueError.invalidState }
-                    let status = try queue.pollReservation(uuid, owner: owner, metrics: .sample())
+                    let status = try queue.deferredStatus(uuid, owner: owner)
+                        ?? queue.pollReservation(uuid, owner: owner, metrics: .sample())
                     waits.memory.granted(status)
                     value = try object(status)
                 case "track_process":
@@ -121,7 +126,7 @@ func serveMCP(queue: ResourceQueue) {
                 result = ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]
             default:
                 waits.send(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
-                continue
+                return
             }
             waits.send(["jsonrpc": "2.0", "id": id, "result": result])
         } catch {

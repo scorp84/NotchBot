@@ -120,9 +120,13 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
                 stderr("[NotchBot] Cancelled while waiting")
                 return cancel.isRequested ? 130 : 124
             }
-            if try queue.job(job.id).state == .cancelled { return 130 }
             do {
-                let status = try queue.claimCommand(job.id, owner: owner, metrics: .sample())
+                // A command-line process has no AppKit run loop to drain
+                // temporary Foundation objects during a long wait.
+                let status = try autoreleasepool {
+                    try queue.deferredStatus(job.id, owner: owner)
+                        ?? queue.claimCommand(job.id, owner: owner, metrics: .sample())
+                }
                 if let change = status.job.priorityChange, change != lastChange {
                     stderr("[NotchBot] \(change.message)")
                     lastChange = change
@@ -170,12 +174,13 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
             if code != nil && !ProcessIdentity.groupAlive(pid) { break }
             if !cancelled && Date() >= nextSample {
                 nextSample = Date().addingTimeInterval(1)
-                if let bytes = sampler.sample(jobs: [job])[job.id]?.memoryBytes, bytes > 0 {
+                let reading = autoreleasepool { sampler.sampleOwnedMemory(of: job) }
+                if let bytes = reading, bytes > 0 {
                     samples += 1
                     peak = max(peak, bytes)
                 }
             }
-            if try cancel.isRequested || queue.job(job.id).cancelRequested {
+            if try cancel.isRequested || autoreleasepool(invoking: { try queue.job(job.id).cancelRequested }) {
                 cancelled = true
                 if terminatingAt == nil {
                     terminatingAt = Date()

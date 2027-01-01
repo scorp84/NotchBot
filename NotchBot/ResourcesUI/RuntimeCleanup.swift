@@ -201,7 +201,7 @@ struct RuntimeCleanup {
     func shutdown(_ item: RuntimeResource, queue: ResourceQueue) throws {
         guard item.suggested, let kind = item.target.deviceClass else { throw CleanupError("Device is protected.") }
         try queue.withDeviceCleanup(kind: kind) {
-            let fresh = try scan(queue.snapshot().queue)
+            let fresh = try scan(queue.currentState())
             guard fresh.contains(where: { $0.id == item.id && $0.target == item.target && $0.protection == nil }),
                   item.process.isAlive else { throw CleanupError("Device changed or is in use. Shutdown skipped.") }
             switch item.target {
@@ -217,7 +217,7 @@ struct RuntimeCleanup {
                 guard Self.noRecentInput(power), activity.contains("ACTIVITY MANAGER"),
                       !activity.localizedCaseInsensitiveContains("InstrumentationRecord"),
                       !activity.localizedCaseInsensitiveContains("Active instrumentation"),
-                      try scan(queue.snapshot().queue).contains(where: {
+                      try scan(queue.currentState()).contains(where: {
                           $0.id == item.id && $0.target == item.target && $0.protection == nil
                       }), item.process.isAlive else {
                     throw CleanupError("Recent input or uncertain emulator activity. Shutdown skipped.")

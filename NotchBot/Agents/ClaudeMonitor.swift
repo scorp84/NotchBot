@@ -59,6 +59,7 @@ final class ClaudeMonitor: AgentMonitor {
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
 
         var result: [AgentSession] = []
+        var live = Set<String>()
         for url in files where url.pathExtension == "json" {
             guard let data = try? Data(contentsOf: url),
                   let s = try? JSONDecoder().decode(SessionFile.self, from: data),
@@ -68,6 +69,7 @@ final class ClaudeMonitor: AgentMonitor {
                 continue
             }
 
+            live.insert(s.sessionId)
             let status = (s.status ?? "idle").lowercased()
             let state: AgentState
             switch status {
@@ -115,6 +117,8 @@ final class ClaudeMonitor: AgentMonitor {
             }
             result.append(session)
         }
+        tailCache = tailCache.filter { live.contains($0.key) }
+        prompts = prompts.filter { live.contains($0.key) || now.timeIntervalSince($0.value.at) < 60 }
         return result
     }
 
@@ -132,9 +136,10 @@ final class ClaudeMonitor: AgentMonitor {
 
         var text: String?
         var end = TurnEnd.completed
-        for line in FileUtil.tailLines(url, bytes: 192 * 1024).reversed() {
+        for bytes in FileUtil.reverseLines(url, bytes: 192 * 1024) {
+            let line = String(decoding: bytes, as: UTF8.self)
             guard line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"") else { continue }
-            guard let obj = FileUtil.json(line), let type = obj["type"] as? String else { continue }
+            guard let obj = FileUtil.json(bytes), let type = obj["type"] as? String else { continue }
             if obj["isSidechain"] as? Bool == true { continue }
             let content = (obj["message"] as? [String: Any])?["content"]
 

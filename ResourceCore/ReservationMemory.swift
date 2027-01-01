@@ -65,7 +65,7 @@ public struct ReservationMemory {
         guard leader == nil || leader == current,
               !running.contains(where: { $0.childGroup == current.pid }) else { invalid = true; return }
         leader = current
-        let members = JobProcessReading.groupMembers(current.pid)
+        let members = JobProcessReading.groupMembers(current.pid, includeApps: false)
         guard members.contains(where: { $0.identity == current }) else { return }
         var total: UInt64 = 0
         for member in members {

@@ -50,7 +50,7 @@ final class PlanUsageMonitor {
     private var historyMtime: Date?
     private var historyCache: PlanUsage?
     private var codexChecked: Date?
-    private var codexSignature: Date?
+    private var limitReads: [URL: (mtime: Date, plan: PlanUsage?)] = [:]
     private var codexCache: PlanUsage?
     private var snapshotMtime: Date?
     private var snapshotPlans: [Harness: PlanUsage] = [:]
@@ -137,43 +137,47 @@ final class PlanUsageMonitor {
         codexChecked = now
 
         let files = recentRollouts(now: now)
-        let signature = files.first.flatMap { FileUtil.mtime($0) }
-        if signature == codexSignature { return codexCache }
-        codexSignature = signature
+        var reads: [URL: (mtime: Date, plan: PlanUsage?)] = [:]
 
         // A file touched today can still end with last week's limits. Keep the
         // newest event, not the newest file.
         var best: PlanUsage?
-        for url in files.prefix(8) {
-            guard let found = latestLimits(in: url) else { continue }
+        for (url, mtime) in files.prefix(8) {
+            let plan = limitReads[url]?.mtime == mtime ? limitReads[url]?.plan : latestLimits(in: url)
+            reads[url] = (mtime, plan)
+            guard let found = plan else { continue }
             if best == nil || found.asOf > best!.asOf { best = found }
         }
+        limitReads = reads
         if let best { codexCache = best }
         return codexCache
     }
 
     /// Today's rollout folder and the six before it. A weekly window can still be
     /// the latest news after a quiet day.
-    private func recentRollouts(now: Date) -> [URL] {
+    private func recentRollouts(now: Date) -> [(URL, Date)] {
         let cal = Calendar.current
-        var files: [URL] = []
+        var files: [(URL, Date)] = []
         for offset in 0..<7 {
             guard let day = cal.date(byAdding: .day, value: -offset, to: now) else { continue }
             let c = cal.dateComponents([.year, .month, .day], from: day)
             let path = String(format: "%04d/%02d/%02d", c.year!, c.month!, c.day!)
             let dir = codexRoot.appendingPathComponent(path)
             let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            files += items.filter { $0.pathExtension == "jsonl" }
+            for url in items where url.pathExtension == "jsonl" {
+                guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { continue }
+                files.append((url, date))
+            }
         }
-        return files.sorted { (FileUtil.mtime($0) ?? .distantPast) > (FileUtil.mtime($1) ?? .distantPast) }
+        return files.sorted { $0.1 > $1.1 }
     }
 
     /// The last `rate_limits` object in the tail of a rollout.
     private func latestLimits(in url: URL) -> PlanUsage? {
-        let lines = FileUtil.tailLines(url, bytes: 256 * 1024)
-        for line in lines.reversed() {
+        for bytes in FileUtil.reverseLines(url, bytes: 256 * 1024) {
+            let line = String(decoding: bytes, as: UTF8.self)
             guard line.contains("\"rate_limits\""), line.contains("token_count"),
-                  let obj = FileUtil.json(line),
+                  let obj = FileUtil.json(bytes),
                   let payload = obj["payload"] as? [String: Any],
                   payload["type"] as? String == "token_count",
                   let limits = payload["rate_limits"] as? [String: Any] else { continue }

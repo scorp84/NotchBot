@@ -302,9 +302,12 @@ Reads, edits, Git, lint, small tests and remote work stay outside the queue.
 * Estimated reservations must fit the physical RAM budget. An additional
   check uses free pages plus file-backed pages, discounting speculative overlap.
   On a 64 GiB Mac it requires 8 GiB plus half of the combined estimates. These
-  initial thresholds allow for job growth without counting the entire running
-  workload twice. Cache recovery and future demand are estimates. This is a
-  start decision, with no automatic termination or memory cap.
+  thresholds always apply to parallel work. For a single job at the front
+  of an idle queue the RAM estimate can delay a start only during the first
+  30 seconds after submission. Time spent waiting behind other jobs counts.
+  A normal pressure reading, recovery after warnings, known VM data and all
+  other safety and priority checks remain required. Running jobs are never
+  terminated automatically or capped.
 * The first ready job wins. While a running peak job keeps another peak from
   starting, the first waiting build can use the second slot if all limits pass.
   With no running job, bypass is limited to the first 30 seconds of the blocked
@@ -337,3 +340,11 @@ The explicit `--resource-preview` flag opens the queue in the notch
 without starting the session monitor. By default its controls affect live jobs.
 For a disposable debug preview, set `NOTCHBOT_RESOURCE_DIR` to an empty temporary
 directory for both the CLI and the preview process.
+
+### Checking the queue helper’s memory use
+
+Run `python3 scripts/test-wait-memory.py` after a release build to measure one
+paused client for a minute using an isolated queue. This check samples the
+physical footprint, including compressed memory. It never pauses the shared
+queue or starts a build. Use a freshly launched helper for comparisons since
+existing clients keep the binary they launched with until they exit.

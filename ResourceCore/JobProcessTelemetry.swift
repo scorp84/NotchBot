@@ -11,7 +11,7 @@ struct JobProcessReading {
 
     var pid: Int32 { identity.pid }
 
-    static func groupMembers(_ group: Int32) -> [Self] {
+    static func groupMembers(_ group: Int32, includeApps: Bool = true) -> [Self] {
         guard group > 1 else { return [] }
         let pidSize = MemoryLayout<pid_t>.stride
         var pids = [pid_t](repeating: 0, count: 32)
@@ -22,7 +22,7 @@ struct JobProcessReading {
             guard bytes > 0 else { return [] }
             let count = Int(bytes) / pidSize
             if count < pids.count {
-                return pids.prefix(count).compactMap { read(pid: $0, group: group) }
+                return pids.prefix(count).compactMap { read(pid: $0, group: group, includeApp: includeApps) }
             }
             pids += [pid_t](repeating: 0, count: pids.count)
         }
@@ -34,7 +34,7 @@ struct JobProcessReading {
         return Self.identity(of: info) == identity
     }
 
-    static func read(pid: Int32, group: Int32? = nil) -> Self? {
+    static func read(pid: Int32, group: Int32? = nil, includeApp: Bool = true) -> Self? {
         guard var info = bsdInfo(pid: pid, group: group) else { return nil }
         var name = withUnsafeBytes(of: &info.pbi_name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         if name.isEmpty {
@@ -62,7 +62,7 @@ struct JobProcessReading {
 
         return Self(identity: identity(of: info), parentPID: Int32(info.pbi_ppid),
                     name: name.isEmpty ? "PID \(pid)" : name, cpuTicks: cpuTicks, memoryBytes: memoryBytes,
-                    applicationURL: JobApplication.url(forPID: pid))
+                    applicationURL: includeApp ? JobApplication.url(forPID: pid) : nil)
     }
 
     static func bsdInfo(pid: Int32, group: Int32?) -> proc_bsdinfo? {

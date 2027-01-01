@@ -95,6 +95,34 @@ public final class ResourceQueue {
         try withLock { try readState().running }
     }
 
+    /// Device inventory needs the job list, without a second system scan.
+    public func currentState() throws -> QueueState {
+        try withLock { try readState() }
+    }
+
+    /// Cheap negative check for polling clients. Never grant from this read.
+    /// The head still samples pressure, and a build may use a spare slot.
+    public func deferredStatus(_ id: UUID, owner: ProcessIdentity) throws -> ReservationStatus? {
+        try withLock {
+            let state = try readState()
+            let line = state.waiting
+            guard let index = line.firstIndex(where: { $0.id == id }),
+                  line[index].owner == owner else { return nil }
+            let job = line[index]
+            if !state.paused {
+                guard index > 0 else { return nil }
+                // A stale head must go through reconciliation, even when
+                // no other host or dashboard is watching the queue.
+                guard line.first?.owner.isAlive == true else { return nil }
+                if job.kind == .build && line.first?.kind.peak == true &&
+                    line.first(where: { $0.kind == .build })?.id == id { return nil }
+            }
+            return .init(job: job, granted: false,
+                         reason: state.paused ? "Queue paused" : "Waiting for earlier job",
+                         queuePosition: index + 1)
+        }
+    }
+
     public func snapshot() throws -> QueueSnapshot {
         let metrics = ResourceMetrics.sample()
         return try transaction {

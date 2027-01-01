@@ -115,3 +115,83 @@ extension MemorySafetyTests {
         XCTAssertNotNil(queue.blockReason(for: build, metrics: m))
     }
 }
+
+extension MemorySafetyTests {
+    func testSoloHeadroomTargetExpiresForBothClients() throws {
+        let owner = try XCTUnwrap(ProcessIdentity.identify(getpid()))
+        for mode in [JobMode.managedCommand, .reservation] {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let queue = ResourceQueue(directory: dir)
+            var job = ResourceJob(title: "Render", agent: "A", project: "P", kind: .render, owner: owner, mode: mode)
+            job.submittedAt = Date(timeIntervalSince1970: 100)
+            try queue.submit(job)
+            func poll(_ time: Double) throws -> ReservationStatus {
+                let metrics = sample("normal", time, gib: 15)
+                return try mode == .reservation
+                    ? queue.pollReservation(job.id, owner: owner, metrics: metrics)
+                    : queue.claimCommand(job.id, owner: owner, metrics: metrics)
+            }
+            XCTAssertFalse(try poll(129).granted)
+            XCTAssertTrue(try poll(130).granted)
+            XCTAssertEqual(try queue.job(job.id).admittedGiB, 24)
+        }
+    }
+
+    func testLongWaitNeverOverridesRealPressurePausePriorityOrParallelSafety() throws {
+        let owner = try XCTUnwrap(ProcessIdentity.identify(getpid()))
+        var render = ResourceJob(title: "Pilot", agent: "A", project: "P", kind: .render, owner: owner)
+        var build = ResourceJob(title: "Build", agent: "B", project: "P", kind: .build, owner: owner)
+        render.submittedAt = Date(timeIntervalSince1970: 10)
+        build.submittedAt = render.submittedAt
+        var state = QueueState()
+        state.jobs = [render, build]
+        var m = sample("normal", 2710, gib: 15)
+        m.gpuLoad = 0.1
+        XCTAssertNil(state.blockReason(for: render.id, metrics: m))
+        XCTAssertNotNil(state.blockReason(for: build.id, metrics: m))
+        state.paused = true
+        XCTAssertNotNil(state.blockReason(for: render.id, metrics: m))
+        state.paused = false
+        for pressure in ["critical", "warning", "unknown"] {
+            XCTAssertNotNil(state.blockReason(for: render.id, metrics: sample(pressure, 2710, gib: 15)))
+        }
+        m.reclaimableBytes = nil
+        XCTAssertNotNil(state.blockReason(for: render.id, metrics: m))
+        m.reclaimableBytes = 15 << 30
+        m.thermal = "serious"
+        XCTAssertNotNil(state.blockReason(for: render.id, metrics: m))
+        m.thermal = "nominal"
+        state.jobs[0].state = .running
+        state.jobs[0].startedAt = Date(timeIntervalSince1970: 100)
+        XCTAssertNotNil(state.blockReason(for: build.id, metrics: m))
+        m.reclaimableBytes = 25 << 30
+        XCTAssertNil(state.blockReason(for: build.id, metrics: m))
+    }
+}
+
+extension MemorySafetyTests {
+    func testDeferredStatusNeverGrantsOrHidesBackfillAndMoves() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let owner = try XCTUnwrap(ProcessIdentity.identify(getpid()))
+        let queue = ResourceQueue(directory: directory)
+        let jobs = [JobClass.render, .simulator, .build, .build].map {
+            ResourceJob(title: "Test", agent: "A", project: "P", kind: $0, owner: owner)
+        }
+        try jobs.forEach { try queue.submit($0) }
+        XCTAssertNil(try queue.deferredStatus(jobs[0].id, owner: owner))
+        XCTAssertEqual(try queue.deferredStatus(jobs[1].id, owner: owner)?.queuePosition, 2)
+        XCTAssertNil(try queue.deferredStatus(jobs[2].id, owner: owner))
+        XCTAssertEqual(try queue.deferredStatus(jobs[3].id, owner: owner)?.granted, false)
+        try queue.setPaused(true)
+        XCTAssertEqual(try queue.deferredStatus(jobs[0].id, owner: owner)?.reason, "Queue paused")
+        try queue.move(jobs[1].id, to: 0)
+        XCTAssertNotNil(try queue.deferredStatus(jobs[1].id, owner: owner)?.priorityNotice)
+        try queue.setPaused(false)
+        XCTAssertNil(try queue.deferredStatus(jobs[1].id, owner: owner))
+        try queue.cancel(jobs[1].id)
+        XCTAssertNil(try queue.deferredStatus(jobs[1].id, owner: owner))
+        XCTAssertEqual(try queue.currentState().running.count, 0)
+    }
+}

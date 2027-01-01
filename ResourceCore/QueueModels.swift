@@ -83,6 +83,7 @@ public struct QueueState: Codable, Equatable {
     var normalSince: Date?
     var cleanupOwner: ProcessIdentity?
     public static let recoverySeconds: TimeInterval = 90
+    static let soloWaitSeconds: TimeInterval = 30
 
     mutating func recordPressure(_ metrics: ResourceMetrics) {
         if metrics.memoryPressure == "warning" || metrics.memoryPressure == "critical" {
@@ -126,7 +127,7 @@ public struct QueueState: Codable, Equatable {
                   job.priorityChange == nil,
                   first.kind.peak,
                   (running.count == 1 && running[0].kind.peak) ||
-                    (running.isEmpty && metrics.measuredAt.timeIntervalSince(first.submittedAt) < 30),
+                    (running.isEmpty && metrics.measuredAt.timeIntervalSince(first.submittedAt) < Self.soloWaitSeconds),
                   capacityBlock(for: first, metrics: metrics) != nil
             else { return "Waiting for earlier job" }
         }
@@ -182,7 +183,16 @@ public struct QueueState: Codable, Equatable {
         let reserve = max(2, min(8, physicalGiB / 8))
         let floor = reserve + (estimate + reserved + 1) / 2 + (fairOverlap ? 2 : 0)
         if bytes < UInt64(floor) * 1_073_741_824 {
-            return "Waiting for ~\(floor) GiB of unified memory headroom"
+            // The cache estimate is a target, not a precondition for progress.
+            // Count time already spent in the queue. Only the head can start
+            // below target, and any subsequent overlap must pass the full test.
+            if active.isEmpty && waiting.first?.id == job.id {
+                if metrics.measuredAt.timeIntervalSince(job.submittedAt) >= Self.soloWaitSeconds {
+                    return nil
+                }
+                return "RAM target ~\(floor) GiB · solo start eligible after \(Int(Self.soloWaitSeconds)) s queued"
+            }
+            return "Waiting for ~\(floor) GiB for parallel work"
         }
         return nil
     }

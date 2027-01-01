@@ -11,18 +11,44 @@ enum FileUtil {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.uint64Value ?? 0
     }
 
-    /// Complete JSON lines from the last `bytes` of a file, oldest first.
-    /// The first (possibly truncated) line is dropped when we didn't start at offset 0.
-    static func tailLines(_ url: URL, bytes: UInt64) -> [Substring] {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return [] }
-        defer { try? h.close() }
-        let end = (try? h.seekToEnd()) ?? 0
-        let start = end > bytes ? end - bytes : 0
-        try? h.seek(toOffset: start)
-        guard let data = try? h.readToEnd(), let text = String(data: data, encoding: .utf8) else { return [] }
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-        if start > 0, !lines.isEmpty { lines.removeFirst() }
-        return lines
+    /// Scan backwards in small chunks. Keep only the unread part of one
+    /// chunk plus any line spanning chunks. Never decode a split UTF-8 scalar.
+    static func reverseLines(_ url: URL, bytes: UInt64) -> AnyIterator<Data> {
+        guard bytes > 0, let file = try? FileHandle(forReadingFrom: url),
+              var offset = try? file.seekToEnd() else { return AnyIterator { nil } }
+        let lower = offset > bytes ? offset - bytes : 0
+        // One byte of look-behind distinguishes a full first line from a fragment.
+        let stop = lower > 0 ? lower - 1 : 0
+        var buffer = Data()
+        var end = 0
+        return AnyIterator {
+            while true {
+                if let delimiter = buffer[..<end].lastIndex(of: 10) {
+                    let range = (delimiter + 1)..<end
+                    end = delimiter
+                    if !range.isEmpty { return buffer[range] }
+                    continue
+                }
+                if offset == stop {
+                    guard stop == 0, lower == 0, end > 0 else { return nil }
+                    defer { end = 0 }
+                    return buffer[..<end]
+                }
+                let length = Int(min(offset - stop, 32 * 1024))
+                offset -= UInt64(length)
+                do {
+                    try file.seek(toOffset: offset)
+                    guard var chunk = try file.read(upToCount: length), chunk.count == length else { return nil }
+                    if end > 0 { chunk.append(buffer[..<end]) }
+                    buffer = chunk
+                    end = buffer.count
+                } catch { return nil }
+            }
+        }
+    }
+
+    static func json(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     /// Reads the first line of a file (stopping after `limit` bytes).

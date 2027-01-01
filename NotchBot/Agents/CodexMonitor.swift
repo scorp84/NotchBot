@@ -43,7 +43,8 @@ final class CodexMonitor: AgentMonitor {
         var sessions: [String: AgentSession] = [:]
         var helpersByParent: [String: Int] = [:]
 
-        for url in recentRollouts(now: now) {
+        let files = recentRollouts(now: now)
+        for url in files {
             guard let mtime = FileUtil.mtime(url), now.timeIntervalSince(mtime) < window else { continue }
             guard let meta = meta(for: url) else { continue }
             if meta.threadSource.hasPrefix("guardian") { continue }  // internal approval reviewers
@@ -67,7 +68,7 @@ final class CodexMonitor: AgentMonitor {
             }
 
             let project = meta.cwd?.lastPathComponent ?? "Codex"
-            let title = names[meta.id] ?? info.firstPrompt?.clipped(60) ?? project
+            let title = names[meta.id] ?? info.firstPrompt ?? project
             sessions[meta.id] = AgentSession(
                 id: "codex:\(meta.id)",
                 harness: .codex,
@@ -104,6 +105,9 @@ final class CodexMonitor: AgentMonitor {
             let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
             files += items.filter { $0.pathExtension == "jsonl" }
         }
+        let current = Set(files)
+        parsed = parsed.filter { current.contains($0.key) && now.timeIntervalSince($0.value.mtime) < window }
+        metas = metas.filter { current.contains($0.key) }
         dirCache = (now, files)
         return files
     }
@@ -128,11 +132,13 @@ final class CodexMonitor: AgentMonitor {
         let url = root.appendingPathComponent("session_index.jsonl")
         guard let mtime = FileUtil.mtime(url), mtime != namesMtime else { return }
         namesMtime = mtime
-        for line in FileUtil.tailLines(url, bytes: 2 * 1024 * 1024) {
+        var latest: [String: String] = [:]
+        for line in FileUtil.reverseLines(url, bytes: 2 * 1024 * 1024) {
             guard let o = FileUtil.json(line), let id = o["id"] as? String,
                   let name = o["thread_name"] as? String, !name.isEmpty else { continue }
-            names[id] = name
+            if latest[id] == nil { latest[id] = name }
         }
+        names = latest
     }
 
     // MARK: - Parsing
@@ -144,8 +150,7 @@ final class CodexMonitor: AgentMonitor {
         /// An error reported after the last turn boundary, if any.
         var errorMessage: String?
 
-        let lines = FileUtil.tailLines(url, bytes: 512 * 1024)
-        for line in lines.reversed() {
+        for line in FileUtil.reverseLines(url, bytes: 512 * 1024) {
             if foundTurnBoundary && foundActivity { break }
             guard let obj = FileUtil.json(line) else { continue }
             let ts = FileUtil.date(obj["timestamp"] as? String)
@@ -187,7 +192,7 @@ final class CodexMonitor: AgentMonitor {
                         foundActivity = true
                     }
                 case "user_message":
-                    if result.firstPrompt == nil { result.firstPrompt = payload["message"] as? String }
+                    if result.firstPrompt == nil { result.firstPrompt = (payload["message"] as? String)?.clipped(60) }
                 default:
                     if ptype.contains("approval_request"), !foundTurnBoundary, !foundActivity {
                         result.state = .waiting

@@ -72,16 +72,35 @@ final class MCPWaits {
     private func sample(_ wait: Wait, after time: DispatchTime) {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: time) { [weak self] in
             guard let self else { return }
-            let metrics = ResourceMetrics.sample()
-            self.state.async { self.respond(wait, metrics: metrics) }
+            autoreleasepool {
+                if let owner = self.owner, let deferred = try? self.queue.deferredStatus(wait.job, owner: owner) {
+                    self.state.async { self.respond(wait, reading: .deferred(deferred)) }
+                } else {
+                    let metrics = ResourceMetrics.sample()
+                    self.state.async { autoreleasepool { self.respond(wait, reading: .sampled(metrics)) } }
+                }
+            }
         }
     }
 
-    private func respond(_ wait: Wait, metrics: ResourceMetrics) {
+    private enum Reading {
+        case deferred(ReservationStatus)
+        case sampled(ResourceMetrics)
+    }
+
+    private func respond(_ wait: Wait, reading: Reading) {
         guard pending[wait.id] === wait, let owner else { return }
         do {
-            let wasWaiting = try queue.job(wait.job).state == .waiting
-            let status = try queue.pollReservation(wait.job, owner: owner, metrics: metrics)
+            let wasWaiting: Bool
+            let status: ReservationStatus
+            switch reading {
+            case .deferred(let pending):
+                wasWaiting = true
+                status = pending
+            case .sampled(let metrics):
+                wasWaiting = try queue.job(wait.job).state == .waiting
+                status = try queue.pollReservation(wait.job, owner: owner, metrics: metrics)
+            }
             if status.job.state == .waiting && DispatchTime.now() < wait.deadline {
                 sample(wait, after: min(wait.deadline, .now() + .seconds(1)))
                 return

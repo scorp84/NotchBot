@@ -25,6 +25,10 @@ final class JobSamplerTests: XCTestCase {
         job.childGroup = group
 
         let sampler = JobSampler()
+        XCTAssertGreaterThan(try XCTUnwrap(sampler.sampleOwnedMemory(of: job)), 0)
+        var reservation = job
+        reservation.mode = .reservation
+        XCTAssertNil(sampler.sampleOwnedMemory(of: reservation))
         let first = try XCTUnwrap(sampler.sample(jobs: [job])[job.id])
         XCTAssertNil(first.cpu)
         XCTAssertNil(first.gpu)
