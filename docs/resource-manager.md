@@ -149,7 +149,7 @@ event. It blocks **before** launching the heavy command.
 notchbot-resource run --class build --agent Codex --title "Swift build" -- swift build
 notchbot-resource run --class simulator --agent Claude --title "iOS tests" -- xcodebuild test -scheme MyApp
 notchbot-resource run --class emulator --agent Codex --title "Android tests" -- ./gradlew connectedDebugAndroidTest
-notchbot-resource run --class render --agent Cursor --title "Blender render" -- /Applications/Blender.app/Contents/MacOS/Blender -b scene.blend -a
+notchbot-resource run --class render --agent "Grok Build" --title "Blender render" -- /Applications/Blender.app/Contents/MacOS/Blender -b scene.blend -a
 ```
 
 Wrap the **entire workload**, including setup and cleanup of a dedicated
@@ -225,8 +225,14 @@ Example configuration (adapt path to your actual install):
 
 ## Agent integration
 
+Built-in setup covers Claude Code, Codex and Grok Build Desktop. Desktop still
+uses `~/.cursor/` for hooks, rules and MCP settings. The standalone Grok Build
+TUI uses separate configuration. For that client or another agent, use the
+[CLI wrapper](#agent-workflow) or configure the [MCP server](#mcp-integration)
+manually. Job labels can be arbitrary strings. Quote names containing spaces.
+
 Use **Set Up Agent Queue…** in the gear menu, or build the release binaries
-and run `/usr/bin/python3 -IS scripts/install-resource-guards.py Codex Claude Cursor`.
+and run `/usr/bin/python3 -IS scripts/install-resource-guards.py Codex Claude "Grok Build"`.
 Only include the clients you want to configure. To disconnect, add `--remove`
 before the names. The installer uses the default per-user config directories.
 It checks existing files, merges its own entries and leaves Codex hook trust

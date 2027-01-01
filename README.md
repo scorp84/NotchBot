@@ -1,13 +1,13 @@
 <p align="center">
   <picture>
     <source media="(max-width: 700px)" srcset="docs/media/notchbot-mobile.webp">
-    <img src="docs/media/notchbot-hero.webp" width="100%" alt="NotchBot — Three agents. One smart queue. The MacBook notch shows Codex running iOS tests, with Claude’s Android tests and Cursor’s Blender render queued.">
+    <img src="docs/media/notchbot-hero.webp" width="100%" alt="NotchBot — Your agents. One smart queue. The MacBook notch shows Codex running iOS tests, with Claude’s Android tests and Grok Build’s Blender render queued.">
   </picture>
 </p>
 
 <p align="center">
   <strong>Queue builds, tests and renders right from your Mac’s notch.</strong><br>
-  NotchBot checks what your Mac can handle before Claude Code, Codex or Cursor starts a heavy job.
+  NotchBot checks what your Mac can handle before your agents start a heavy job.
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 
 ## What runs next?
 
-Codex is running iOS tests when Cursor requests a Blender render. Claude Code needs the Android emulator. NotchBot queues both jobs so they don’t compete with the simulator.
+Codex is running iOS tests when Grok Build requests a Blender render. Claude Code needs the Android emulator. NotchBot queues both jobs so they don’t compete with the simulator.
 
 **Shipping today?** Hover over the notch, click **2 queued** and drag the Android tests ahead of the render. The iOS tests keep running. Both waiting agents get their new positions on the next queue check.
 
@@ -92,9 +92,13 @@ NotchBot checks the DMG digest against GitHub, verifies the Developer ID of the 
 
 ## Set up the resource queue
 
+**Built-in integrations** cover Claude Code, Codex and Grok Build Desktop. In the 1.2.0 download, choose **Cursor** for Grok Build Desktop. The screenshots here show the updated name.
+
 1. Choose **Connect Agents** on first launch, or open **Set Up Agent Queue…** from the gear menu.
 2. Select the agents that should share the queue. NotchBot backs up their settings before installing hooks, instructions, a skill and a local MCP server.
 3. Restart the selected agents. In Codex, review the two new entries in `/hooks`.
+
+**Using another agent?** It can submit jobs through the [CLI wrapper](docs/resource-manager.md#agent-workflow) or reserve a slot through [local MCP](docs/resource-manager.md#mcp-integration). You’ll see its jobs in the queue. Automatic session tracking and approval alerts require a built-in integration.
 
 Queue setup requires Python 3.9 or later from Xcode or the Command Line Tools. You can use the activity monitor without setting up the queue.
 
@@ -102,7 +106,7 @@ Queue setup requires Python 3.9 or later from Xcode or the Command Line Tools. Y
 <summary><strong>Connection settings, custom scripts and disconnecting</strong></summary>
 
 <p align="center">
-  <img src="docs/media/queue-setup.png" width="468" alt="Resource Queue settings with hooks installed for Codex, Claude Code and Cursor">
+  <img src="docs/media/queue-setup.png" width="468" alt="Resource Queue settings with hooks installed for Codex, Claude Code and Grok Build">
 </p>
 
 Hooks catch common commands. For custom scripts, wrap the whole job with `~/.local/bin/notchbot-resource run`. Native tools can reserve a slot over MCP. [CLI examples and MCP setup](docs/resource-manager.md#agent-workflow)
@@ -123,11 +127,11 @@ NotchBot keeps session data, prompts, commands and queue history on your Mac. **
 | Claude Code, CLI and desktop Code tab | `~/.claude/sessions` and the transcript tail | None |
 | Claude approvals | Notification hook in `~/.claude/settings.json` | Choose **Show Claude approvals** |
 | Codex, desktop and CLI | `~/.codex/sessions` rollout files and `session_index.jsonl` | None |
-| Cursor IDE and cursor-agent | Cursor hooks → `~/.notchbot/notchbot-hook` → `~/.notchbot/events.jsonl` | Choose **Connect Cursor** once |
+| Grok Build Desktop | Desktop hooks → `~/.notchbot/notchbot-hook` → `~/.notchbot/events.jsonl` | Choose **Connect Grok Build** once |
 
 Monitoring connections preserve your existing hooks and settings and leave a `.notchbot-backup` beside the edited file. The menu-bar ✦ controls sounds, finish banners and launch at login.
 
-Usage comes from local Claude and Codex snapshots. When available, the local CodexBar display snapshot also supplies plan windows, including Cursor. NotchBot doesn’t call provider APIs.
+Usage comes from local Claude and Codex snapshots. When available, the local CodexBar display snapshot also supplies plan windows, including Grok Build. NotchBot doesn’t call provider APIs.
 
 NotchBot rotates its local event log at 5 MB. Optional queue setup installs `~/.local/bin/notchbot-resource` and stores its guard, backups and job history in `~/.notchbot/`. Backups in `~/.notchbot/backups/` can contain private agent settings. Keep them private.
 
