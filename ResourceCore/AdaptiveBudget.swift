@@ -37,6 +37,9 @@ public extension QueueState {
             let commands = Array(history.filter { !$0.isReservation }.prefix(10))
             if !job.isReservation || commands.count >= 3 { gib = max(gib, estimate(commands)) }
         }
+        // CoreSimulator and Android guests can outlive the launcher and run
+        // in separate groups. A small launcher peak cannot lower their floor.
+        if job.kind == .simulator || job.kind == .emulator { gib = max(baseline, gib) }
         return RAMBudget(gib: gib, runs: recent.count)
     }
 }

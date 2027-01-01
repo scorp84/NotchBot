@@ -9,7 +9,7 @@ final class AdaptiveBudgetTests: XCTestCase {
         var queue = QueueState()
         queue.jobs = [job]
         var metrics = ResourceMetrics(cpuLoad: 0.1, memoryPressure: "normal", thermal: "nominal", memoryBytes: 64 << 30)
-        metrics.reclaimableBytes = 9 << 30
+        metrics.reclaimableBytes = 13 << 30
         metrics.diskFreeBytes = 24_999_999_999
         XCTAssertNotNil(queue.blockReason(for: job.id, metrics: metrics))
         metrics.diskFreeBytes = 25_000_000_000

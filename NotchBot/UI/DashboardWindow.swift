@@ -229,7 +229,7 @@ struct DashboardView: View {
                 case .activity:
                     ActivityView(store: agents, resources: resources, compact: false,
                                  onHeight: { _ in }, onQueue: { navigation.select(.queue) },
-                                 onJob: { navigation.select(.queue, job: $0) }, searchText: navigation.query)
+                                 onJob: { navigation.select(.queue, job: $0) }, onCleanup: { navigation.select(.cleanup) }, searchText: navigation.query)
                 case .queue:
                     ResourceManagerView(store: resources, compact: false, onHeight: { _ in },
                                         focusedJob: navigation.focusedJob, searchText: navigation.query)

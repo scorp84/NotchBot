@@ -48,7 +48,7 @@ public final class ResourceQueue {
     public func performIfIdle(_ swap: () throws -> Void) throws -> Bool {
         try withLock {
             let state = try readState()
-            guard !state.paused, state.jobs.allSatisfy({ $0.state.terminal }) else { return false }
+            guard !state.paused, state.cleanupOwner?.isAlive != true, state.jobs.allSatisfy({ $0.state.terminal }) else { return false }
             try swap()
             return true
         }
@@ -76,6 +76,7 @@ public final class ResourceQueue {
     }
 
     private func reconcile(_ state: inout QueueState) {
+        if state.cleanupOwner?.isAlive == false { state.cleanupOwner = nil }
         for i in state.jobs.indices where !state.jobs[i].state.terminal && !state.jobs[i].owner.isAlive {
             // Cooperative reservations may own work outside our process group.
             // Never assume native tools stopped when their MCP client disconnects.
@@ -96,7 +97,30 @@ public final class ResourceQueue {
 
     public func snapshot() throws -> QueueSnapshot {
         let metrics = ResourceMetrics.sample()
-        return try transaction { .init(queue: $0, metrics: metrics) }
+        return try transaction {
+            $0.recordPressure(metrics)
+            return .init(queue: $0, metrics: metrics)
+        }
+    }
+
+    /// Serialize a confirmed device shutdown with grants. Never hold the file
+    /// lock across a subprocess. A crashed owner is cleared by reconcile().
+    public func withDeviceCleanup(kind: JobClass, _ body: () throws -> Void) throws {
+        guard kind == .simulator || kind == .emulator,
+              let owner = ProcessIdentity.identify(getpid()) else { throw QueueError.invalidState }
+        try transaction { state in
+            guard state.cleanupOwner == nil, state.running.isEmpty,
+                  !state.waiting.contains(where: { $0.kind == kind }) else {
+                throw QueueError.io("Work is active or queued for this device. Try again later.")
+            }
+            state.cleanupOwner = owner
+        }
+        defer {
+            try? transaction { state in
+                if state.cleanupOwner == owner { state.cleanupOwner = nil }
+            }
+        }
+        try body()
     }
     @discardableResult
     public func submit(_ job: ResourceJob) throws -> Int {
@@ -177,6 +201,7 @@ public final class ResourceQueue {
             guard let i = state.jobs.firstIndex(where: { $0.id == id }),
                   state.jobs[i].owner == owner, state.jobs[i].isReservation == reservation,
                   reservation || state.jobs[i].state == .waiting else { throw QueueError.invalidState }
+            state.recordPressure(metrics)
             if state.jobs[i].state == .waiting {
                 if let reason = state.blockReason(for: id, metrics: metrics) {
                     return .init(job: state.jobs[i], granted: false, reason: reason,

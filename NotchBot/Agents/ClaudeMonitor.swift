@@ -36,6 +36,14 @@ final class ClaudeMonitor: AgentMonitor {
         let entrypoint: String?
     }
 
+    // CodexBar opens a short-lived Claude CLI in an isolated directory to
+    // refresh account usage, even when Claude Desktop has been closed.
+    static func isUsageProbe(cwd: String?) -> Bool {
+        guard let cwd else { return false }
+        let directory = FileUtil.home.appendingPathComponent("Library/Application Support/CodexBar/ClaudeProbe")
+        return URL(fileURLWithPath: cwd).standardizedFileURL.path == directory.path
+    }
+
     func poll(now: Date) -> [AgentSession] {
         for e in events.read() where e.name == "Notification" {
             guard let id = e.payload["session_id"] as? String else { continue }
@@ -55,6 +63,10 @@ final class ClaudeMonitor: AgentMonitor {
             guard let data = try? Data(contentsOf: url),
                   let s = try? JSONDecoder().decode(SessionFile.self, from: data),
                   FileUtil.isAlive(s.pid) else { continue }
+            if Self.isUsageProbe(cwd: s.cwd) {
+                prompts[s.sessionId] = nil
+                continue
+            }
 
             let status = (s.status ?? "idle").lowercased()
             let state: AgentState

@@ -30,14 +30,9 @@ struct CleanupError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-/// Only Git-registered linked worktrees can enter this flow. Scans never invoke removal.
-struct WorktreeCleanup {
-    var backupRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".notchbot/backups")
-    var minimumAge: TimeInterval = 6 * 3600
-    private let fm = FileManager.default
-
+enum CleanupCommand {
     @discardableResult
-    private func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 60) throws -> String {
+    static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 60) throws -> String {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = arguments
@@ -57,9 +52,16 @@ struct WorktreeCleanup {
         }
         return result
     }
+}
+
+/// Only Git-registered linked worktrees can enter this flow. Scans never invoke removal.
+struct WorktreeCleanup {
+    var backupRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".notchbot/backups")
+    var minimumAge: TimeInterval = 6 * 3600
+    private let fm = FileManager.default
 
     private func git(_ path: URL, _ args: String...) throws -> String {
-        try run("/usr/bin/git", ["-C", path.path, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] + args)
+        try CleanupCommand.run("/usr/bin/git", ["-C", path.path, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] + args)
     }
 
     func list(_ repo: URL) throws -> [Worktree] {
@@ -204,7 +206,7 @@ struct WorktreeCleanup {
 
     func busyPaths(openFiles: Bool = false) throws -> [String] {
         let options = ["-nP", "-a", "-u", String(getuid()), "-F0n"] + (openFiles ? [] : ["-d", "cwd"])
-        return try run("/usr/sbin/lsof", options).split(separator: "\0")
+        return try CleanupCommand.run("/usr/sbin/lsof", options).split(separator: "\0")
             .filter { $0.hasPrefix("n/") }.map { String($0.dropFirst()) }
     }
 
@@ -237,9 +239,9 @@ struct WorktreeCleanup {
         let archive = destination.appendingPathComponent("checkout.zip")
         let manifest = ["path": preview.id, "repo": preview.repo.path, "head": preview.head, "branch": preview.branch]
         try JSONEncoder().encode(manifest).write(to: destination.appendingPathComponent("manifest.json"))
-        try run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", preview.id, archive.path], timeout: 1800)
+        try CleanupCommand.run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", preview.id, archive.path], timeout: 1800)
         stage("Verifying ZIP backup")
-        try run("/usr/bin/unzip", ["-tqq", archive.path], timeout: 1800)
+        try CleanupCommand.run("/usr/bin/unzip", ["-tqq", archive.path], timeout: 1800)
         return destination
     }
 }

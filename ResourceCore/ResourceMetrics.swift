@@ -40,12 +40,7 @@ public struct ResourceMetrics: Codable, Equatable {
         // Short sample: avoid mislabeling the runnable-process load average as CPU utilization.
         Thread.sleep(forTimeInterval: 0.12)
         let second = cpuTicks()
-        let load: Double
-        if let a = first, let b = second {
-            let busy = UInt64(b.0 &- a.0) + UInt64(b.1 &- a.1) + UInt64(b.2 &- a.2)
-            let idle = UInt64(b.3 &- a.3)
-            load = busy + idle > 0 ? Double(busy) / Double(busy + idle) : 1
-        } else { load = 1 }
+        let load = cpuFraction(first, second) ?? 1
 
         let info = ProcessInfo.processInfo
         var pressure: Int32 = 0
@@ -100,18 +95,36 @@ public struct ResourceMetrics: Codable, Equatable {
             + UInt64(vm.compressor_page_count)) * page)
     }
 
-    private static func cpuTicks() -> (UInt32, UInt32, UInt32, UInt32)? {
-        var info = host_cpu_load_info()
-        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
+    // host_statistics can repeat the same cached snapshot for both ends of a
+    // short sample. Use per-core counters, including independent 32-bit wraps.
+    static func cpuFraction(_ first: [UInt32]?, _ second: [UInt32]?) -> Double? {
+        guard let first, let second, first.count == second.count,
+              first.count.isMultiple(of: Int(CPU_STATE_MAX)) else { return nil }
+        var total: UInt64 = 0
+        var idle: UInt64 = 0
+        for i in first.indices {
+            let ticks = UInt64(second[i] &- first[i])
+            total += ticks
+            if i % Int(CPU_STATE_MAX) == Int(CPU_STATE_IDLE) { idle += ticks }
+        }
+        guard total > 0 else { return nil }
+        return Double(total - idle) / Double(total)
+    }
+
+    private static func cpuTicks() -> [UInt32]? {
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
-        let result = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count)
-            }
+        var processors: natural_t = 0
+        var buffer: processor_info_array_t?
+        var count: mach_msg_type_number_t = 0
+        guard host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &processors, &buffer, &count) == KERN_SUCCESS,
+              let buffer else { return nil }
+        defer {
+            vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: buffer)),
+                          vm_size_t(count) * vm_size_t(MemoryLayout<integer_t>.stride))
         }
-        guard result == KERN_SUCCESS else { return nil }
-        return (info.cpu_ticks.0, info.cpu_ticks.1, info.cpu_ticks.3, info.cpu_ticks.2)
+        guard Int(count) == Int(processors) * Int(CPU_STATE_MAX) else { return nil }
+        return UnsafeBufferPointer(start: buffer, count: Int(count)).map { UInt32(bitPattern: $0) }
     }
 
     /// Driver counters are not an Apple API guarantee. Missing data stays unknown;

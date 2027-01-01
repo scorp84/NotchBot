@@ -24,6 +24,7 @@ private actor QueueReader {
 @MainActor
 final class ResourceStore: ObservableObject {
     private let reader: QueueReader
+    let runtimes: RuntimeStore
     private weak var agents: AgentStore?
     @Published private(set) var sessionUsage: [String: ProcessUsage] = [:]
     @Published private(set) var snapshot: QueueSnapshot?
@@ -49,6 +50,7 @@ final class ResourceStore: ObservableObject {
 
     init(queue: ResourceQueue = ResourceQueue(), agents: AgentStore? = nil) {
         self.agents = agents
+        runtimes = RuntimeStore(queue: queue)
         #if DEBUG
         if CommandLine.arguments.contains("--resource-preview"),
            let path = ProcessInfo.processInfo.environment["NOTCHBOT_RESOURCE_DIR"], !path.isEmpty {

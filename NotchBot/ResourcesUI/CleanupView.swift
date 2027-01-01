@@ -161,6 +161,7 @@ struct CleanupView: View {
             GeometryReader { viewport in
                 ScrollView {
                     VStack(spacing: 0) {
+                        RuntimeCleanupView(store: resources.runtimes)
                         if !matched.isEmpty {
                             ProjectStorageChart(storage: CleanupStorage(matched), project: $project)
                             filters.padding(.vertical, 14)
@@ -212,7 +213,7 @@ struct CleanupView: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Worktree storage").font(.system(size: 22, weight: .semibold)).tracking(-0.4)
+                Text("Cleanup").font(.system(size: 22, weight: .semibold)).tracking(-0.4)
                 HStack(spacing: 6) {
                     Text(model.message).lineLimit(2).help(model.message)
                     if let date = model.scannedAt, !model.busy {

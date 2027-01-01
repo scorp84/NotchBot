@@ -44,7 +44,9 @@ Each profile matches project, job class and tool family (xcodebuild, swift,
 gradlew, gradle, blender, ffmpeg, emulator, simulator or other). Shell scripts share the other
 profile. The queue retains 100 terminal jobs. After three qualifying runs,
 the largest of up to ten matching peaks plus 25% is rounded up to whole GiB,
-with a floor of half the original estimate. The existing per-job admission cap
+with a floor of half the original estimate. Simulator and emulator jobs keep
+at least their original 12 and 16 GiB budgets because launcher measurements
+can miss a separate guest process. The existing per-job admission cap
 of half physical memory still applies. Estimates can change in either direction.
 MCP reservations with an explicit project and known tool share this history
 across agents. Legacy reservations keep the class default. No command arguments
@@ -92,6 +94,33 @@ Warnings never stop or reprioritize work. Cleanup lists observed job processes
 and direct session children that outlive their original owner, plus disconnected
 native reservations. Coverage depends on available process identities and
 sampling. Investigate survivors in Activity Monitor before taking action.
+
+## Devices and build services
+
+Cleanup lists Apple simulators, Android emulators, Gradle and Kotlin daemons
+and Xcode build services. The app samples these processes every 30 seconds.
+RAM is the observed physical footprint, including discoverable child processes
+of a simulator. It can include compressed memory and is only an estimate of
+what shutting down the device would free. The local scan reads arguments for
+launchd_sim, QEMU, adb and Java to identify tools. It never saves them.
+
+After ten minutes of low activity without a matching queue job or detected
+tool client, the notch offers a review. Sleep or a missed scan lasting over
+75 seconds restarts the observation period. Choose Keep running to silence
+suggestions for that process until it exits or NotchBot restarts. Unidentified
+devices, mirrored Android devices and build services are review-only.
+A suggestion is a heuristic. Check other tools before confirming.
+
+Shutdown requires confirmation. NotchBot checks the device identity, queue
+and clients again. It waits for running jobs to finish and refuses shutdown
+if jobs for the same device class are queued. New grants are held during
+the operation. For Android, the default SDK's adb also verifies the AVD
+name and recent input before addressing the exact emulator serial. Tools
+outside the queue may start between checks. No process group is killed.
+
+The separate Claude usage probe run from CodexBar's ClaudeProbe directory
+is excluded from agent sessions, sounds and completion counts. Usage data
+and Claude Code sessions in other folders remain available.
 
 ## Manual cleanup
 
@@ -256,22 +285,30 @@ Reads, edits, Git, lint, small tests and remote work stay outside the queue.
   jobs can run. Render, simulator and emulator jobs never overlap one another.
   Generic heavy jobs run alone.
 * New admissions require normal macOS memory pressure and known VM headroom.
-  Pressure, temperature, CPU, GPU and memory are sampled again on each attempt.
+  After warning or critical pressure, new grants require 90 seconds of normal
+  readings. CLI, MCP and dashboard share the recovery state. Another warning
+  or an unknown reading restarts recovery. CPU utilization uses per-core tick
+  deltas to avoid repeated cached host counters. The queue checks all metrics
+  again on each attempt.
   Serious or critical thermal state, CPU above 80% or GPU above 85% for a GPU
   job prevent new starts. Busy unmanaged Blender, FFmpeg, emulator, simulator
   or Xcode processes also delay peak jobs. Detection is best effort.
 * Two builds can overlap after a two-second ramp-up at nominal temperature and
   at most 65% CPU. Pairing a build with a render or device job requires six
   seconds, nominal temperature, at most 40% CPU and known GPU at most 50%.
+  At fair temperature, a build of at most 8 GiB may join a render or device
+  job after a minute if CPU stays at or below 30% and GPU at or below 35%
+  at admission. This requires another 2 GiB of estimated headroom.
 * Estimated reservations must fit the physical RAM budget. An additional
   check uses free pages plus file-backed pages, discounting speculative overlap.
-  On a 64 GiB Mac it requires 4 GiB plus half of the combined estimates. These
+  On a 64 GiB Mac it requires 8 GiB plus half of the combined estimates. These
   initial thresholds allow for job growth without counting the entire running
   workload twice. Cache recovery and future demand are estimates. This is a
   start decision, with no automatic termination or memory cap.
-* The first ready job wins. During the first 30 seconds of a blocked peak job,
-  one build at a time may use spare capacity. Explicitly reordered jobs have
-  priority over opportunistic starts.
+* The first ready job wins. While a running peak job keeps another peak from
+  starting, the first waiting build can use the second slot if all limits pass.
+  With no running job, bypass is limited to the first 30 seconds of the blocked
+  head's wait. A build cannot bypass a manual priority change.
 
 The scheduler is headless and independent of the UI; the MVP uses file-lock
 transactions and durable state under `~/.notchbot/resources` instead of a

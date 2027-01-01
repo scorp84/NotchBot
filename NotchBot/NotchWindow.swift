@@ -108,6 +108,13 @@ class NotchWindow: NSObject {
         panel.orderFrontRegardless()
 
         store.onPeek = { [weak self] event in self?.peek(event) }
+        resources.runtimes.onSuggestion = { [weak self, weak store] item in
+            guard let self, self.viewModel.mode == .collapsed, store?.waiting.isEmpty == true,
+                  self.isVisible else { return false }
+            self.viewModel.devicePeek = item
+            self.showPeek(seconds: 8)
+            return true
+        }
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged),
@@ -391,6 +398,7 @@ class NotchWindow: NSObject {
         guard viewModel.mode != .expanded else { return }
         viewModel.tab = .agents
         viewModel.peek = nil
+        viewModel.devicePeek = nil
         morph(to: .expanded)
     }
 
@@ -407,6 +415,7 @@ class NotchWindow: NSObject {
     func open(_ tab: NotchTab, preview: Bool = false) {
         peekWork?.cancel()
         viewModel.peek = nil
+        viewModel.devicePeek = nil
         select(tab)
         // Give the pointer time to travel from the status menu. The preview
         // stays open until the first visit, then behaves like a normal tray.
@@ -431,12 +440,18 @@ class NotchWindow: NSObject {
         guard viewModel.mode != .collapsed else { return }
         morph(to: .collapsed)
         viewModel.peek = nil
+        viewModel.devicePeek = nil
     }
 
     /// Drop down a short banner, then tuck it away again unless the user hovers it.
     func peek(_ event: PeekEvent) {
         guard viewModel.mode != .expanded else { return }
+        viewModel.devicePeek = nil
         viewModel.peek = event
+        showPeek(seconds: event.kind == .finished ? 4.5 : 7)
+    }
+
+    private func showPeek(seconds: Double) {
         morph(to: .peek)
 
         peekWork?.cancel()
@@ -445,7 +460,7 @@ class NotchWindow: NSObject {
             self.collapse()
         }
         peekWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (event.kind == .finished ? 4.5 : 7), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     // MARK: - Show / Hide / Destroy
@@ -482,6 +497,7 @@ class NotchViewModel: ObservableObject {
     @Published var mode: NotchMode = .collapsed
     @Published var tab: NotchTab = .agents
     @Published var peek: PeekEvent?
+    @Published var devicePeek: RuntimeResource?
     @Published var shapeSize: CGSize = .zero
     @Published var headerOffset: CGFloat = 0
     @Published var notchWidth: CGFloat

@@ -170,9 +170,12 @@ extension QueueTests {
         var m = calm
         m.gpuLoad = 0.1
         XCTAssertNil(state.blockReason(for: build.id, metrics: m))
-        state.jobs[1].submittedAt = Date().addingTimeInterval(-31)
-        XCTAssertNotNil(state.blockReason(for: build.id, metrics: m))
+        state.jobs[1].submittedAt = Date().addingTimeInterval(-600)
+        XCTAssertNil(state.blockReason(for: build.id, metrics: m))
         state.jobs.removeFirst()
+        m.gpuLoad = 0.95
+        XCTAssertNotNil(state.blockReason(for: build.id, metrics: m))
+        m.gpuLoad = 0.1
         state.jobs[0].submittedAt = Date()
         XCTAssertNotNil(state.blockReason(for: build.id, metrics: m))
         m.gpuLoad = 0.95
@@ -210,7 +213,10 @@ extension QueueTests {
         XCTAssertNotNil(try queue.claim(build.id, owner: owner, metrics: busy))
         busy.memoryPressure = "warning"
         XCTAssertFalse(try queue.pollReservation(test.id, owner: owner, metrics: busy).granted)
-        let granted = try queue.pollReservation(test.id, owner: owner, metrics: calm)
+        var recovered = calm
+        XCTAssertFalse(try queue.pollReservation(test.id, owner: owner, metrics: recovered).granted)
+        recovered.measuredAt.addTimeInterval(90)
+        let granted = try queue.pollReservation(test.id, owner: owner, metrics: recovered)
         XCTAssertTrue(granted.granted)
         XCTAssertNil(granted.queuePosition)
         XCTAssertEqual(granted.priorityNotice, waiting.priorityNotice)

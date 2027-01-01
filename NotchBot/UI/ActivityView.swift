@@ -8,6 +8,7 @@ struct ActivityView: View {
     let onHeight: (CGFloat) -> Void
     let onQueue: () -> Void
     let onJob: (UUID) -> Void
+    var onCleanup: () -> Void = {}
     var searchText = ""
 
     @State private var showsRecentSessions = false
@@ -23,6 +24,7 @@ struct ActivityView: View {
                     metrics: resources.snapshot?.metrics, history: resources.history, compact: compact
                 )
                 .padding(.top, compact ? 8 : 0)
+                RuntimeSuggestionRow(store: resources.runtimes, review: onCleanup)
                 ForEach(Array(resources.alerts.prefix(compact ? 1 : 20).enumerated()), id: \.offset) { _, alert in
                     Label(alert, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Pulse.gold).font(.caption).padding(.top, 8)
@@ -334,7 +336,10 @@ struct ActivityView: View {
         if !branched {
             let owner = [link.job.project, link.job.agentDisplayName].filter { !$0.isEmpty }.joined(separator: " · ")
             let attribution = link.ambiguous ? "Multiple matching sessions" : "No matching active session"
-            return [attribution, link.reason, owner.isEmpty ? nil : owner].compactMap { $0 }.joined(separator: " · ")
+            let reason = link.reason == QueueState.peakBusyReason
+                ? resources.snapshot?.queue.running.first(where: { $0.kind.peak }).map { "After " + $0.title }
+                : link.reason
+            return [reason, owner.isEmpty ? nil : owner, attribution].compactMap { $0 }.joined(separator: " · ")
         }
         if link.position != nil {
             if link.reason == QueueState.peakBusyReason,
@@ -436,5 +441,13 @@ private struct ActivityRowStyle: ButtonStyle {
                 .background(.white.opacity(pressed ? 0.11 : hovered ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 6))
                 .onHover { hovered = $0 }
         }
+    }
+}
+
+private struct RuntimeSuggestionRow: View {
+    @ObservedObject var store: RuntimeStore
+    let review: () -> Void
+    var body: some View {
+        if let item = store.suggestion { DeviceSuggestion(item: item, review: review).padding(.top, 10) }
     }
 }

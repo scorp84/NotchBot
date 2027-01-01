@@ -30,6 +30,12 @@ struct NotchContentView: View {
                         .frame(width: size.width, height: viewModel.notchHeight)
                         .transition(.reveal(delay: 0.12))
                 }
+                if mode == .peek, let item = viewModel.devicePeek {
+                    DeviceSuggestion(item: item) { onDashboard(.cleanup, nil) }
+                        .padding(.top, viewModel.notchHeight + 4)
+                        .padding(.horizontal, 26)
+                        .frame(width: size.width, alignment: .top)
+                }
                 if mode == .peek, let peek = viewModel.peek {
                     PeekView(event: peek)
                         .padding(.top, viewModel.notchHeight + 4)
@@ -44,7 +50,7 @@ struct NotchContentView: View {
                             ActivityView(store: store, resources: resources, compact: true,
                                          onHeight: { onHeight($0, .agents) },
                                          onQueue: { onSelect(.resources) },
-                                         onJob: { onDashboard(.queue, $0) })
+                                         onJob: { onDashboard(.queue, $0) }, onCleanup: { onDashboard(.cleanup, nil) })
                         } else {
                             ResourceManagerView(store: resources, compact: true,
                                                 onHeight: { onHeight($0, .resources) })
@@ -65,6 +71,7 @@ struct NotchContentView: View {
         .frame(width: size.width, height: size.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
+        .task { await resources.runtimes.poll() }
         .task(id: mode == .expanded || resources.dashboardVisible) {
             await resources.poll(detailed: mode == .expanded || resources.dashboardVisible)
         }

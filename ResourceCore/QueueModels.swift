@@ -78,6 +78,29 @@ public struct QueueState: Codable, Equatable {
     public static let peakBusyReason = "Another render, device test or heavy job is active"
     public var paused = false
     public var jobs: [ResourceJob] = []
+    // Optional for queues written before recovery tracking was introduced.
+    var pressureObserved: Bool?
+    var normalSince: Date?
+    var cleanupOwner: ProcessIdentity?
+    public static let recoverySeconds: TimeInterval = 90
+
+    mutating func recordPressure(_ metrics: ResourceMetrics) {
+        if metrics.memoryPressure == "warning" || metrics.memoryPressure == "critical" {
+            pressureObserved = true
+            normalSince = nil
+        } else if pressureObserved == true {
+            guard metrics.memoryPressure == "normal" else { normalSince = nil; return }
+            if let start = normalSince, metrics.measuredAt >= start {
+                if metrics.measuredAt.timeIntervalSince(start) >= Self.recoverySeconds {
+                    pressureObserved = nil
+                    normalSince = nil
+                }
+            } else {
+                normalSince = metrics.measuredAt
+            }
+        }
+    }
+
     public init() {}
 
     public var running: [ResourceJob] { jobs.filter { $0.state == .running } }
@@ -92,14 +115,18 @@ public struct QueueState: Codable, Equatable {
         guard let job = waiting.first(where: { $0.id == id }) else { return "Job no longer waiting" }
         if paused { return "Queue paused" }
         if metrics.memoryPressure != "normal" { return "Memory pressure: \(metrics.memoryPressure)" }
-        // A ready head always wins, including after a manual reorder. For a short
-        // time a blocked peak may lend idle CPU to the first build in line.
+        if pressureObserved == true { return "Waiting for 90 s of normal memory pressure" }
+        if cleanupOwner != nil { return "Finishing device shutdown" }
+        // Keep the first build eligible while a running peak already prevents
+        // the next peak from starting. Without a running peak, bound bypass
+        // time so a blocked head cannot be starved by consecutive builds.
         if let first = waiting.first, first.id != id {
             guard job.kind == .build, waiting.first(where: { $0.kind == .build })?.id == id,
                   waiting.prefix(while: { $0.id != id }).allSatisfy({ $0.priorityChange == nil }),
                   job.priorityChange == nil,
-                  first.kind.peak, metrics.measuredAt.timeIntervalSince(first.submittedAt) < 30,
-                  running.isEmpty || running.allSatisfy({ $0.kind.peak }),
+                  first.kind.peak,
+                  (running.count == 1 && running[0].kind.peak) ||
+                    (running.isEmpty && metrics.measuredAt.timeIntervalSince(first.submittedAt) < 30),
                   capacityBlock(for: first, metrics: metrics) != nil
             else { return "Waiting for earlier job" }
         }
@@ -112,17 +139,25 @@ public struct QueueState: Codable, Equatable {
             return "Less than 25 GB free on the home volume · review Cleanup"
         }
         if metrics.thermal == "serious" || metrics.thermal == "critical" { return "Mac needs to cool down" }
+        let peakActive = active.contains { $0.kind.peak }
+        if peakActive && job.kind.peak { return Self.peakBusyReason }
         if metrics.cpuLoad > 0.8 { return "CPU load is high" }
         if job.kind.gpuIntensive, let gpu = metrics.gpuLoad, gpu > 0.85 { return "GPU load is high" }
         if job.kind.peak, let external = unmanagedWorkloads(metrics: metrics).first {
             return "Unmanaged workload: \(external.name)"
         }
-        let peakActive = active.contains { $0.kind.peak }
-        if peakActive && job.kind.peak { return Self.peakBusyReason }
         if active.count >= 2 { return "Both slots occupied" }
+        let fairOverlap = metrics.thermal == "fair" && !active.isEmpty
         if let other = active.first {
             if other.cancelRequested || !other.owner.isAlive { return "Waiting for previous job to finish" }
-            if metrics.thermal != "nominal" { return "Waiting for nominal temperature" }
+            // A device can spend minutes collecting diagnostics. At fair
+            // temperature only a modest build may use the otherwise idle slot.
+            if metrics.thermal != "nominal" {
+                guard fairOverlap, job.kind == .build, other.kind.peak, budget(for: job).gib <= 8,
+                      let start = other.startedAt, metrics.measuredAt.timeIntervalSince(start) >= 60,
+                      metrics.cpuLoad <= 0.30, let gpu = metrics.gpuLoad, gpu <= 0.35
+                else { return "Waiting for nominal temperature" }
+            }
             // Avoid two claims on the same idle sample before the first job ramps up.
             let mixed = peakActive || job.kind.peak
             guard let start = other.startedAt,
@@ -144,8 +179,8 @@ public struct QueueState: Codable, Equatable {
         // Running jobs are already reflected in VM statistics. Allow for further
         // growth and keep a separate system reserve. Cache is only an estimate.
         guard let bytes = metrics.reclaimableBytes else { return "Memory headroom unknown" }
-        let reserve = max(2, min(8, physicalGiB / 16))
-        let floor = reserve + (estimate + reserved + 1) / 2
+        let reserve = max(2, min(8, physicalGiB / 8))
+        let floor = reserve + (estimate + reserved + 1) / 2 + (fairOverlap ? 2 : 0)
         if bytes < UInt64(floor) * 1_073_741_824 {
             return "Waiting for ~\(floor) GiB of unified memory headroom"
         }
