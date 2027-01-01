@@ -18,7 +18,7 @@
 
 <p align="center">
   <strong>Notarized by Apple</strong> · Apple&nbsp;silicon&nbsp;·&nbsp;macOS&nbsp;14+<br>
-  <a href="#install">Install</a> · <a href="#set-up-the-resource-queue">Setup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.2.0">v1.2.0</a> · <a href="LICENSE">Free&nbsp;&amp;&nbsp;open&nbsp;source</a>
+  <a href="#install">Install</a> · <a href="#dashboard-tour">Dashboard</a> · <a href="#cleanup">Cleanup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.2.0">v1.2.0</a> · <a href="LICENSE">MIT</a>
 </p>
 
 ## What runs next?
@@ -37,20 +37,37 @@ Codex is running iOS tests when Grok Build requests a Blender render. Claude Cod
 
 **Step away from the terminal.** The closed notch shows a live activity count, CPU use and memory pressure. An approval request takes priority. Click a finish banner to jump back to the app or terminal.
 
-## Inside the 1.2.0 dashboard
+## Dashboard tour
 
-Click **Dashboard** in the notch to see which project is using your Mac. Expand a running job to inspect its processes, or press <kbd>⌘ F</kbd> to filter the current view.
+Open **Dashboard** from the notch or menu bar. Follow a simulator test from **Activity** into **Queue**, check plan limits in **Usage**, then review old Git worktrees in **Cleanup**.
 
-![NotchBot dashboard with sample projects, five minutes of CPU, GPU and RAM readings, and running and queued jobs grouped by agent](docs/media/notchbot-dashboard.webp)
+<p align="center">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/notchbot-dashboard.webp">
+  <img src="docs/media/dashboard-tour.gif" width="100%" alt="NotchBot dashboard tour with sample data. Activity shows three agents. Queue expands an iOS test’s process tree. Usage shows RAM estimates and plan resets. Cleanup selects two eligible worktrees for review.">
+</picture>
+</p>
+
+Press <kbd>⌘ F</kbd> to filter the current view. Click a tab name below for a still image.
 
 | Shortcut | View | What you can check |
 | --- | --- | --- |
-| ⌘1 | **Activity** | Which agents are working, what they’re running and how much CPU and RAM they use. |
-| ⌘2 | **Queue** | Why a job is waiting. Reorder jobs or pause new starts while current work finishes. |
-| ⌘3 | **Usage** | Plan limits, reset times, recent memory peaks and RAM estimates. |
-| ⌘4 | **Cleanup** | How much space Git worktrees take and which ones qualify for removal. [Review the checks](docs/resource-manager.md#manual-cleanup). |
+| ⌘1 | [**Activity**](docs/media/notchbot-dashboard.webp) | See five minutes of CPU, GPU and RAM readings alongside each project’s jobs. |
+| ⌘2 | [**Queue**](docs/media/dashboard-queue.webp) | Expand a running job to inspect its processes. Reorder waiting jobs or pause new starts. |
+| ⌘3 | [**Usage**](docs/media/dashboard-usage.webp) | Check plan limits, reset times, recent memory peaks and RAM estimates. |
+| ⌘4 | [**Cleanup**](docs/media/dashboard-cleanup.webp) | Compare disk usage by project and see which Git worktrees qualify for removal. |
 
-Cleanup scans are read-only. You choose the paths and confirm removal. ZIP backups are off by default. Review ignored files first because Git can’t restore them.
+## Cleanup
+
+Finished a feature and merged the branch? Its Git worktree can still take up gigabytes. Open **Cleanup** with <kbd>⌘ 4</kbd> to see where that space went. Scans are read-only.
+
+![Cleanup showing six sample worktrees grouped by project. Two are eligible, two need review and two are protected.](docs/media/dashboard-cleanup.webp)
+
+1. **Find a project.** Click a chart segment or a bar to filter the list. Choose **Why?** on a worktree to see the checks behind its status.
+2. **Review the paths.** Select eligible worktrees and click **Review**. Check ignored files carefully. Git can’t restore them.
+3. **Choose whether to back up.** ZIP backups are off by default. If enabled, NotchBot verifies each archive before removing its worktree. A failed backup leaves that worktree in place.
+
+Nothing is removed until you confirm. The branch and commits stay in Git. [Read the eligibility checks and recovery steps](docs/resource-manager.md#manual-cleanup).
 
 ## Install
 
