@@ -1,89 +1,72 @@
 <p align="center">
-  <img src="docs/media/notch.gif" width="760" alt="NotchBot in the MacBook notch while agents are working: Claude, Codex and Cursor on the left, a live wave and the count on the right">
-</p>
-
-<h1 align="center">NotchBot</h1>
-
-<p align="center">
-  <strong>Your coding agents, living in the notch.</strong><br>
-  Track Claude Code, Codex and Cursor, and decide which heavy job goes next on your Mac.
+  <picture>
+    <source media="(max-width: 700px)" srcset="docs/media/notchbot-mobile.webp">
+    <img src="docs/media/notchbot-hero.webp" width="100%" alt="NotchBot — Three agents. One smart queue. The MacBook notch shows Codex running iOS tests, with Claude’s Android tests and Cursor’s Blender render queued.">
+  </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/scorp84/NotchBot/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/scorp84/NotchBot?style=flat&label=stars&color=black"></a>
-  <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-black">
-  <img alt="Notarized" src="https://img.shields.io/badge/notarized-Developer%20ID-black">
-  <img alt="Swift" src="https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <strong>Queue builds, tests and renders right from your Mac’s notch.</strong><br>
+  NotchBot checks what your Mac can handle before Claude Code, Codex or Cursor starts a heavy job.
 </p>
 
 <p align="center">
-  <a href="https://www.buymeacoffee.com/floriankall"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="44"></a>
+  <a href="https://github.com/scorp84/NotchBot/releases/download/v1.2.0/NotchBot-1.2.0.dmg"><img src="docs/media/download.png" alt="Download NotchBot 1.2.0 for Mac" height="42"></a>
+  &nbsp;
+  <a href="https://www.buymeacoffee.com/floriankall"><img src="docs/media/coffee.png" alt="Buy Me a Coffee" height="42"></a>
 </p>
-
-You start three agents, switch back to your own work, and find out twenty minutes later that one of them has been sitting on an approval the whole time.
-
-NotchBot watches the session files those tools already write, and puts the answer where your eyes already are.
-
-## New in [1.2.0](https://github.com/scorp84/NotchBot/releases/tag/v1.2.0)
-
-- **Manage the queue from the notch.** Hover to see agent activity and jobs by project. Click **Queue** or a waiting job to change the order. Click **Activity** to return.
-- **See where your Mac’s resources go.** Open **Dashboard** to follow CPU, GPU and memory use, inspect a running job’s processes and check plan reset times.
-- **Get better RAM estimates.** After three qualifying runs, the queue uses recent memory peaks for the same project, job class and tool to estimate what the next run needs.
-- **Review old Git worktrees.** **Cleanup** shows disk usage and explains which worktrees qualify for removal. You choose what to remove and whether to make a ZIP backup. [Read the cleanup checks](docs/resource-manager.md#manual-cleanup).
-
-**Upgrading?** Version 1.1.1 can update automatically when the queue is idle. On older versions, [install 1.2.0](#install). To refresh the queue helper and MCP instructions, open **Set Up Agent Queue…**, choose **Apply Queue Settings** and restart the selected agents.
-
-## One queue for your Mac
-
-A Blender render is next in line, but you need the Android UI tests to sign off a release.
-Open **Queue** and drag the tests above the render, or click **Move to top**.
-Both agents get their new positions on the next queue check. Anything already running keeps going.
 
 <p align="center">
-  <img src="docs/media/resource-queue.png" width="488" alt="NotchBot Resources with release tests moved from second to first, ahead of the Blender render">
+  <strong>Notarized by Apple</strong> · Apple silicon · macOS 14+<br>
+  <a href="#install">Install</a> · <a href="#set-up-the-resource-queue">Setup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.2.0">v1.2.0</a> · <a href="LICENSE">Free &amp; open source</a>
 </p>
 
-- **See what’s busy.** Check CPU, GPU, RAM, memory pressure and thermal state, alongside running jobs and the reason each waiting job is held.
-- **Keep coding.** Edits, Git, lint and small tests stay outside the queue. Two builds can overlap, and a build can run alongside a render or device test when there’s room.
-- **Protect shared memory.** NotchBot checks macOS memory pressure and estimates available unified memory before starting work. Renders and simulator or emulator tests take turns.
-- **Pause new starts.** Reorder the waiting list while current jobs finish. Resume when you’re ready.
-- **Choose your agents.** [Set up the queue](#set-up-the-resource-queue) for one or more agents on first launch or from the gear menu. The installer backs up existing settings.
-- **Move the tray.** Drag it along the top edge of the screen. Release near the center to snap it back to the notch.
+## What runs next?
 
-## What you get
+Codex is running iOS tests when Cursor requests a Blender render. Claude Code needs the Android emulator. NotchBot queues both jobs so they don’t compete with the simulator.
 
-**While they work.** A coral wave and a count show active sessions. The other
-side shows CPU use and a memory-pressure indicator. Approval requests and
-recent completions take priority over the wave.
+**Shipping today?** Hover over the notch, click **2 queued** and drag the Android tests ahead of the render. The iOS tests keep running. Both waiting agents get their new positions on the next queue check.
 
-**When one finishes.** Click the banner to jump back to the app or terminal.
-The menu lets you turn off finish banners and sounds.
+<p align="center">
+  <img src="docs/media/notchbot-queue.webp" width="780" alt="Example queue in the notch after reordering. Android release tests are first in line, ahead of the Blender render. The iOS simulator is still running.">
+</p>
 
-**Dashboard.** Click **Dashboard** in the notch or **Show Dashboard** in the
-menu bar. Switch between **Activity** (⌘1), **Queue** (⌘2), **Usage** (⌘3) and **Cleanup** (⌘4).
-Use ⌘F to filter the current view. Click a running job in Activity to inspect
-its process tree. Usage shows local plan windows, reset times and the age of
-the latest reading.
+**Leave it on Automatic.** NotchBot checks CPU, GPU, memory pressure and temperature. Two builds can overlap when there’s room. Renders, simulator runs and emulator tests take turns. Edits, Git, lint and small tests keep moving outside the queue.
 
-The menu-bar ✦ icon turns sounds, the finish banner, and launch-at-login on or off.
+**RAM estimates adapt.** After three successful measured runs for the same project, job class and tool, NotchBot uses recent memory peaks to estimate RAM for the next run. Connected agents share those estimates across the CLI and compatible MCP tools. [How scheduling works](docs/resource-manager.md#learning-and-warnings)
+
+**Step away from the terminal.** The closed notch shows a live activity count, CPU use and memory pressure. An approval request takes priority. Click a finish banner to jump back to the app or terminal.
+
+## Inside the 1.2.0 dashboard
+
+Click **Dashboard** in the notch to see which project is using your Mac. Expand a running job to inspect its processes, or press <kbd>⌘ F</kbd> to filter the current view.
+
+![NotchBot dashboard with sample projects, five minutes of CPU, GPU and RAM readings, and running and queued jobs grouped by agent](docs/media/notchbot-dashboard.webp)
+
+| Shortcut | View | What you can check |
+| --- | --- | --- |
+| ⌘1 | **Activity** | Which agents are working, what they’re running and how much CPU and RAM they use. |
+| ⌘2 | **Queue** | Why a job is waiting. Reorder jobs or pause new starts while current work finishes. |
+| ⌘3 | **Usage** | Plan limits, reset times, recent memory peaks and RAM estimates. |
+| ⌘4 | **Cleanup** | How much space Git worktrees take and which ones qualify for removal. [Review the checks](docs/resource-manager.md#manual-cleanup). |
+
+Cleanup scans are read-only. You choose the paths and confirm removal. ZIP backups are off by default. Review ignored files first because Git can’t restore them.
 
 ## Install
 
-macOS 14 or later. A notched MacBook is the home it was built for. On a display without a notch it sits as a pill in the menu bar.
-
-The app stays MIT. The disk image and the Homebrew cask install that same notarized build. Both are Apple silicon. On an Intel Mac, build from source.
-
-**Download.** Open the latest image on [GitHub Releases](https://github.com/scorp84/NotchBot/releases/latest) and drag NotchBot into Applications. Apple has notarized that image, so Gatekeeper opens it.
-
-**Homebrew.**
+[Download the signed and notarized DMG](https://github.com/scorp84/NotchBot/releases/latest) and drag **NotchBot** into **Applications**, or install the same Apple silicon build with Homebrew.
 
 ```bash
 brew tap scorp84/notchbot https://github.com/scorp84/NotchBot
 brew install --cask scorp84/notchbot/notchbot
 ```
 
-**From source.** Needs Xcode or the Swift command-line tools.
+Requires macOS 14 or later. On a display without a notch, NotchBot sits in the menu bar. Drag it along the top edge to move it, or release near the center to snap it back.
+
+<details>
+<summary><strong>Build from source, including on Intel Macs</strong></summary>
+
+Install Xcode or the Command Line Tools, then run
 
 ```bash
 git clone https://github.com/scorp84/NotchBot.git
@@ -92,72 +75,66 @@ bash build-app.sh
 open dist/NotchBot.app
 ```
 
-A build from source is ad-hoc signed. The first launch of that copy needs a nudge from Gatekeeper. Right-click NotchBot, choose **Open**, then **Open** again.
+Local builds are ad-hoc signed. If macOS asks for confirmation, right-click the app and choose **Open**.
 
-```bash
-xattr -dr com.apple.quarantine dist/NotchBot.app
-```
+</details>
 
-## App updates
+<details>
+<summary><strong>Upgrade to 1.2.0 and manage automatic updates</strong></summary>
 
-Automatic updates are on by default for Apple silicon installations at
-`/Applications/NotchBot.app` or `~/Applications/NotchBot.app`. Use the gear
-menu to turn off **Automatic Updates** or choose **Check and Install Updates**.
-The app needs write access to its installation folder. No background service runs
-when NotchBot is closed.
+On 1.1.1, choose **Check and Install Updates** in the gear menu or let the app update when the queue is idle. Earlier versions can upgrade via Homebrew or the DMG. To refresh existing integrations, open **Set Up Agent Queue…**, select your agents, choose **Apply Queue Settings** and restart those agents.
 
-NotchBot checks the DMG digest against GitHub, verifies the Developer ID of the
-image and app, and checks the bundle ID, version, macOS requirement and Gatekeeper
-assessment. It exchanges the app bundles atomically and restores the previous
-version if macOS refuses to launch the new one. Agent configuration stays separate.
+Automatic updates default to on for Apple silicon installations at `/Applications/NotchBot.app` or `~/Applications/NotchBot.app`. The app needs write access to its installation folder. Turn off **Automatic Updates** in the gear menu at any time.
+
+NotchBot checks the DMG digest against GitHub, verifies the Developer ID of the image and app, and checks the bundle ID, version, macOS requirement and Gatekeeper assessment. It swaps app bundles atomically and restores the previous version if macOS refuses to launch the new one. Agent configuration stays separate. The updater stops when you quit NotchBot.
+
+</details>
 
 ## Set up the resource queue
 
-Open NotchBot after installing or upgrading. If it detects an agent, the first
-launch offers **Connect Agents**. Choose Codex, Claude Code or Cursor.
-You can also open **Set Up Agent Queue…** from the gear menu at any time.
+1. Choose **Connect Agents** on first launch, or open **Set Up Agent Queue…** from the gear menu.
+2. Select the agents that should share the queue. NotchBot backs up their settings before installing hooks, instructions, a skill and a local MCP server.
+3. Restart the selected agents. In Codex, review the two new entries in `/hooks`.
+
+Queue setup requires Python 3.9 or later from Xcode or the Command Line Tools. You can use the activity monitor without setting up the queue.
+
+<details>
+<summary><strong>Connection settings, custom scripts and disconnecting</strong></summary>
 
 <p align="center">
-  <img src="docs/media/queue-setup.png" width="468" alt="Resource Queue settings for Codex, Claude Code and Cursor with hooks installed">
+  <img src="docs/media/queue-setup.png" width="468" alt="Resource Queue settings with hooks installed for Codex, Claude Code and Cursor">
 </p>
 
-The optional setup needs Python 3.9 or later from Xcode or Command Line Tools.
-It adds queue hooks, global instructions, a skill and a local MCP server for each
-selected agent. Existing files are backed up under `~/.notchbot/backups/`.
-Restart the agents. In Codex, review the two new entries in `/hooks`.
+Hooks catch common commands. For custom scripts, wrap the whole job with `~/.local/bin/notchbot-resource run`. Native tools can reserve a slot over MCP. [CLI examples and MCP setup](docs/resource-manager.md#agent-workflow)
 
-Hooks catch common commands. For custom scripts, wrap the whole job with
-`~/.local/bin/notchbot-resource run`. Native tools can reserve a slot over MCP.
-With the project and tool specified, NotchBot uses matching CLI and MCP runs
-to estimate RAM across agents. It learns from observed or tool-reported peaks
-after three successful, measured runs.
-See the [examples and scheduling rules](docs/resource-manager.md).
+Before uninstalling, select the connected agents and choose **Disconnect Selected…** from the ellipsis menu. The shared helper and queue history remain.
 
-Before uninstalling, select the connected agents and choose **Disconnect Selected…**
-from the ellipsis menu to remove their integrations. The shared helper and queue history remain.
-
-## What it watches
-
-| Agent | Where the signal comes from | Setup |
-|---|---|---|
-| Claude Code, CLI and the desktop Code tab | `~/.claude/sessions` for live busy / idle, plus the transcript tail for the current step | None |
-| Claude approval prompts | A Notification hook in `~/.claude/settings.json` | **Show Claude approvals** in the tray or the menu |
-| Codex, desktop and CLI | `~/.codex/sessions` rollout files and `session_index.jsonl` | None |
-| Cursor, the IDE and cursor-agent | Cursor hooks → `~/.notchbot/notchbot-hook` → `~/.notchbot/events.jsonl` | **Connect Cursor** once |
-
-Connecting only adds NotchBot’s own entries. Your existing hooks and settings stay, and the file it edits gets a `.notchbot-backup` beside it.
-
-Usage comes from local Claude and Codex snapshots. When available, the local CodexBar display snapshot also supplies plan windows, including Cursor. NotchBot does not call provider APIs.
+</details>
 
 ## Private by default
 
-Sessions, prompts, commands and queue data stay on your Mac. NotchBot has no
-account or telemetry. Update checks contact GitHub for public release metadata
-and downloads. NotchBot rotates its local event log at 5 MB. Optional queue setup installs
-`~/.local/bin/notchbot-resource` and stores its guard, backups and job history
-in `~/.notchbot/`. Backups can contain private agent settings. Keep them private.
+NotchBot keeps session data, prompts, commands and queue history on your Mac. **No account, no telemetry.** Update checks contact GitHub for public release metadata and downloads.
 
-## Hacking on it
+<details>
+<summary><strong>What NotchBot reads and stores</strong></summary>
+
+| Agent | Local activity source | Setup for monitoring |
+| --- | --- | --- |
+| Claude Code, CLI and desktop Code tab | `~/.claude/sessions` and the transcript tail | None |
+| Claude approvals | Notification hook in `~/.claude/settings.json` | Choose **Show Claude approvals** |
+| Codex, desktop and CLI | `~/.codex/sessions` rollout files and `session_index.jsonl` | None |
+| Cursor IDE and cursor-agent | Cursor hooks → `~/.notchbot/notchbot-hook` → `~/.notchbot/events.jsonl` | Choose **Connect Cursor** once |
+
+Monitoring connections preserve your existing hooks and settings and leave a `.notchbot-backup` beside the edited file. The menu-bar ✦ controls sounds, finish banners and launch at login.
+
+Usage comes from local Claude and Codex snapshots. When available, the local CodexBar display snapshot also supplies plan windows, including Cursor. NotchBot doesn’t call provider APIs.
+
+NotchBot rotates its local event log at 5 MB. Optional queue setup installs `~/.local/bin/notchbot-resource` and stores its guard, backups and job history in `~/.notchbot/`. Backups in `~/.notchbot/backups/` can contain private agent settings. Keep them private.
+
+</details>
+
+<details>
+<summary><strong>Development and release commands</strong></summary>
 
 ```bash
 swift build -c release
@@ -181,15 +158,10 @@ gh release create v1.2.0 \
 
 The notch silhouette follows the same language as [NotchKit](https://github.com/aishwaryaashok14/notch-kit) (MIT).
 
-## License
+</details>
 
-[MIT](LICENSE) © 2026 [Florian Kall](https://github.com/scorp84)
-
-<p align="center">
-  If NotchBot catches one forgotten approval, star the repo.<br>
-  If it catches ten, <a href="https://www.buymeacoffee.com/floriankall">buy me a coffee</a>.
-</p>
+---
 
 <p align="center">
-  <a href="https://www.buymeacoffee.com/floriankall"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="44"></a>
+  <a href="LICENSE">MIT</a> · Made by <a href="https://github.com/scorp84">Florian Kall</a> · <a href="https://github.com/scorp84/NotchBot/stargazers">Star NotchBot</a> · <a href="https://www.buymeacoffee.com/floriankall">Buy me a coffee</a>
 </p>
