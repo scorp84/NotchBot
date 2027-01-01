@@ -37,12 +37,13 @@ submit() {
   log="$(xcrun notarytool submit "$target" \
     --keychain-profile "$PROFILE" \
     --keychain "$KEYCHAIN" \
-    --wait 2>&1)"
+    --wait --output-format json)"
   printf '%s\n' "$log"
-  if printf '%s\n' "$log" | grep -q "status: Accepted"; then
+  # Read the final status instead of matching progress output in a pipe.
+  if [[ "$(plutil -extract status raw - <<<"$log")" == "Accepted" ]]; then
     return 0
   fi
-  id="$(printf '%s\n' "$log" | awk '/^  id: /{print $2; exit}')"
+  id="$(plutil -extract id raw - <<<"$log")"
   if [[ -n "$id" ]]; then
     xcrun notarytool log "$id" \
       --keychain-profile "$PROFILE" \
