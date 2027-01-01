@@ -6,6 +6,10 @@ import ServiceManagement
     var notchWindow: NotchWindow?
     var statusItem: NSStatusItem?
     let store = AgentStore()
+    private(set) lazy var resources = ResourceStore(agents: store)
+    private lazy var dashboard = DashboardWindow(agents: store, resources: resources) { [weak self] in
+        self?.popSettingsMenu(at: NSEvent.mouseLocation)
+    }
     private let updater = AppUpdater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -14,7 +18,8 @@ import ServiceManagement
         setupMenuBar()
         NotificationCenter.default.addObserver(self, selector: #selector(showResourcesFromNotification(_:)),
             name: .init("NotchBotShowResources"), object: nil)
-        notchWindow = NotchWindow(store: store)
+        notchWindow = NotchWindow(store: store, resources: resources)
+        notchWindow?.onDashboard = { [weak self] tab, job in self?.dashboard.show(tab, job: job) }
         notchWindow?.onOpenSettings = { [weak self] point in
             self?.popSettingsMenu(at: point)
         }
@@ -32,6 +37,7 @@ import ServiceManagement
             return
         }
         store.start()
+        if CommandLine.arguments.contains("--dashboard") { showDashboard() }
         DispatchQueue.main.async {
             QueueSetup.offerOnce()
             self.updater.start()
@@ -103,8 +109,10 @@ import ServiceManagement
         }
         menu.addItem(.separator())
 
-        menu.addItem(item("Show Agents", #selector(showAgents), key: "a"))
-        menu.addItem(item("Show Resources", #selector(showResources), key: "r"))
+        menu.addItem(item("Show Dashboard", #selector(showDashboard), key: "d"))
+        menu.addItem(item("Show Activity in Notch", #selector(showAgents), key: "a"))
+        menu.addItem(item("Show Queue in Notch", #selector(showResources), key: "r"))
+        menu.addItem(item("Show Plan Usage", #selector(showUsage)))
         menu.addItem(item("Set Up Agent Queue…", #selector(setUpAgentQueue)))
         menu.addItem(.separator())
 
@@ -153,6 +161,8 @@ import ServiceManagement
     @objc private func showResourcesFromNotification(_ notification: Notification) { showResources() }
 
     @objc func setUpAgentQueue() { DispatchQueue.main.async { QueueSetup.show() } }
+    @objc func showDashboard() { dashboard.show(.activity) }
+    @objc func showUsage() { dashboard.show(.usage) }
     @objc func showResources() { notchWindow?.open(.resources) }
     @objc func showAgents() { notchWindow?.open(.agents) }
     @objc func toggleSounds() { store.soundsOn.toggle() }

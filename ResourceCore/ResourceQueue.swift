@@ -2,12 +2,13 @@ import Foundation
 import Darwin
 
 public enum QueueError: LocalizedError {
-    case io(String), missing, invalidState
+    case io(String), missing, invalidState, orderChanged
     public var errorDescription: String? {
         switch self {
         case .io(let message): return message
         case .missing: return "Job not found"
         case .invalidState: return "Job is not in the required state"
+        case .orderChanged: return "Waiting jobs changed. Check the current order and try again."
         }
     }
 }
@@ -88,6 +89,11 @@ public final class ResourceQueue {
         }
     }
 
+    /// Read only the queue, without collecting system-wide CPU/GPU metrics.
+    public func runningJobs() throws -> [ResourceJob] {
+        try withLock { try readState().running }
+    }
+
     public func snapshot() throws -> QueueSnapshot {
         let metrics = ResourceMetrics.sample()
         return try transaction { .init(queue: $0, metrics: metrics) }
@@ -121,19 +127,21 @@ public final class ResourceQueue {
             state.jobs[i].childGroup = group
         }
     }
-    public func finish(_ id: UUID, owner: ProcessIdentity, code: Int32, cancelled: Bool) throws {
+    public func finish(_ id: UUID, owner: ProcessIdentity, code: Int32, cancelled: Bool, peakBytes: UInt64? = nil) throws {
         try transaction { state in
             guard let i = state.jobs.firstIndex(where: { $0.id == id }),
                   state.jobs[i].owner == owner, !state.jobs[i].state.terminal else { return }
+            state.jobs[i].peakBytes = peakBytes
             state.jobs[i].exitCode = code
             state.jobs[i].state = cancelled ? .cancelled : (code == 0 ? .completed : .failed)
             state.jobs[i].finishedAt = Date()
         }
     }
     public func setPaused(_ value: Bool) throws { try transaction { $0.paused = value } }
-    public func cancel(_ id: UUID) throws {
+    public func cancel(_ id: UUID, expectedState: JobState? = nil) throws {
         try transaction { state in
             guard let i = state.jobs.firstIndex(where: { $0.id == id }) else { throw QueueError.missing }
+            if let expectedState, state.jobs[i].state != expectedState { throw QueueError.invalidState }
             guard !state.jobs[i].state.terminal else { return }
             state.jobs[i].cancelRequested = true
             if state.jobs[i].state == .waiting {
@@ -174,6 +182,8 @@ public final class ResourceQueue {
                     return .init(job: state.jobs[i], granted: false, reason: reason,
                                  queuePosition: state.waiting.firstIndex { $0.id == id }.map { $0 + 1 })
                 }
+                let estimate = state.budget(for: state.jobs[i])
+                state.jobs[i].admittedGiB = estimate.gib
                 state.jobs[i].state = .running
                 state.jobs[i].startedAt = Date()
             }
@@ -183,12 +193,19 @@ public final class ResourceQueue {
         }
     }
 
-    public func releaseReservation(_ id: UUID, owner: ProcessIdentity, success: Bool) throws {
+    public func releaseReservation(_ id: UUID, owner: ProcessIdentity, success: Bool,
+                                   measurement: ReservationPeak? = nil) throws {
         try transaction { state in
             guard let i = state.jobs.firstIndex(where: { $0.id == id }),
                   state.jobs[i].owner == owner, state.jobs[i].isReservation else { throw QueueError.invalidState }
             guard !state.jobs[i].state.terminal else { return }
-            state.jobs[i].state = state.jobs[i].state == .waiting || state.jobs[i].cancelRequested ? .cancelled : (success ? .completed : .failed)
+            let job = state.jobs[i]
+            if job.state == .running, success, !job.cancelRequested, job.hasProfile,
+               let measurement, let start = job.startedAt, Date().timeIntervalSince(start) >= 2 {
+                state.jobs[i].peakBytes = measurement.bytes
+                state.jobs[i].peakSource = measurement.source
+            }
+            state.jobs[i].state = job.state == .waiting || job.cancelRequested ? .cancelled : (success ? .completed : .failed)
             state.jobs[i].finishedAt = Date()
         }
     }
@@ -205,10 +222,13 @@ public final class ResourceQueue {
         }
     }
 
-    public func move(_ id: UUID, to target: Int) throws {
+    /// UI moves (including undo) apply to the waiting list the user actually saw.
+    /// Check it under the same lock as the write, after reconciling dead owners.
+    public func move(_ id: UUID, to target: Int, expectedOrder: [UUID]? = nil) throws {
         try transaction { state in
             let indices = state.jobs.indices.filter { state.jobs[$0].state == .waiting }
             var waiting = indices.map { state.jobs[$0] }
+            if let expectedOrder, expectedOrder != waiting.map(\.id) { throw QueueError.orderChanged }
             guard let i = waiting.firstIndex(where: { $0.id == id }) else { throw QueueError.invalidState }
             let job = waiting.remove(at: i)
             waiting.insert(job, at: min(max(target, 0), waiting.count))

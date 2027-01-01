@@ -5,6 +5,7 @@ import ResourceCore
 /// waiting never block the stdin loop, including cancellation and status calls.
 final class MCPWaits {
     private let queue: ResourceQueue
+    let memory: MCPMemory
     private let owner: ProcessIdentity?
     private let state = DispatchQueue(label: "notchbot.mcp.waits")
     private let output = NSLock()
@@ -22,6 +23,7 @@ final class MCPWaits {
     }
 
     init(queue: ResourceQueue, owner: ProcessIdentity?) {
+        self.memory = MCPMemory(queue: queue)
         self.queue = queue
         self.owner = owner
     }
@@ -85,9 +87,11 @@ final class MCPWaits {
                 return
             }
             pending[wait.id] = nil
+            memory.granted(status)
             var value: [String: Any] = ["id": wait.job.uuidString, "granted": status.granted,
                                         "state": status.job.state.rawValue]
             if status.job.state == .waiting { value["timeout"] = true }
+            value["admittedGiB"] = status.job.admittedGiB
             value["reason"] = status.reason
             value["priorityNotice"] = status.priorityNotice
             value["queuePosition"] = status.queuePosition
@@ -96,7 +100,7 @@ final class MCPWaits {
             if !send(["jsonrpc": "2.0", "id": wait.id.base, "result": result]),
                wasWaiting, status.granted {
                 // A failed pipe write means the caller never received this new grant.
-                try? queue.releaseReservation(wait.job, owner: owner, success: false)
+                try? memory.release(wait.job, owner: owner, success: false)
             }
         } catch {
             pending[wait.id] = nil

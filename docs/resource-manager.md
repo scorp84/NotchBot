@@ -1,8 +1,142 @@
 # NotchBot Resource Queue (MVP)
 
 One local queue for CLI agents on the same macOS user account. Hover over the
-notch and select **Resources**, or choose **Show Resources** in the menu bar.
-Select **Agents** to return to sessions and plan usage in the same tray.
+notch and click the queue count or any waiting job, or choose **Show Queue in
+Notch** in the menu bar. **Activity** returns to the agent list. **Dashboard**
+opens a separate window with Activity, Queue, Usage and Cleanup tabs.
+
+## Local measurements
+
+The tray and dashboard use one shared sampler. Five minutes of CPU, GPU and
+RAM history stay in memory. A managed job is tracked via its process group
+and process start times. Expand a running row in the dashboard to inspect its
+process tree. CPU is normalized across logical processors. RAM is the summed
+process footprint, falling back to resident memory when needed. Shared memory
+and processes that exit between samples can affect totals.
+
+Job GPU activity uses the change in macOS driver GPU-time counters over
+successive comparable samples. Idle, Low, Medium and High describe recent
+activity. They are never used to admit or stop jobs. A dash means no reliable
+reading, including during warmup or after counters reset. Native MCP reservations
+do not by themselves identify a process group. Only uniquely matched active
+sessions receive a job's totals. Dedicated session processes can also contribute
+CPU and RAM when their identities are available.
+
+For a directly launched app executable the queue records its bundle identifier.
+Running processes can also reveal an enclosing app, including in headless mode.
+NotchBot loads icons locally from macOS. It does not store executable paths or
+arguments for icon lookup. A shell wrapper may only reveal the app after launch.
+
+## Reading the charts
+
+CPU, GPU, plan limits and the ratio of peak RAM to a job estimate use mint
+below 50%, yellow from 50%, orange from 70% and red from 90%. Each historical
+CPU and GPU peak keeps its own colors. RAM height tracks memory in use while
+its color follows macOS pressure at each sample (normal, warning or critical).
+Unknown readings are neutral. These display bands do not control admission.
+
+## Learning and warnings
+
+The CLI samples its managed process group once per second, even with the
+dashboard closed. A successful command needs at least three valid samples to
+contribute a peak. Usage shows recent peaks and the resulting RAM estimates.
+Each profile matches project, job class and tool family (xcodebuild, swift,
+gradlew, gradle, blender, ffmpeg, emulator, simulator or other). Shell scripts share the other
+profile. The queue retains 100 terminal jobs. After three qualifying runs,
+the largest of up to ten matching peaks plus 25% is rounded up to whole GiB,
+with a floor of half the original estimate. The existing per-job admission cap
+of half physical memory still applies. Estimates can change in either direction.
+MCP reservations with an explicit project and known tool share this history
+across agents. Legacy reservations keep the class default. No command arguments
+or working directories are saved. Use matching dashboard and helper versions
+and restart existing MCP servers after upgrading.
+
+### Adaptive MCP reservations
+
+For example, send `request_slot` with
+`{"class":"build","agent":"Codex","title":"Build iOS","project":"DuneTraq","tool":"xcodebuild"}`.
+Use the project folder name, not a path. Omit `tool` when the actual executable
+family is unknown. The accepted families are listed by `tools/list`. After a
+grant, `admittedGiB` is in the long-poll response or the immediate response's
+`job`. This is an estimate, not a memory limit.
+
+The local server samples once a second during the reservation. Automatic
+attribution requires a single new, dedicated process group under the same
+MCP client, a matching executable name and a matching project directory in
+its working path. Another competing reservation, conflicting process groups
+or a changed leader invalidates automatic attribution. This is best effort.
+Detached apps, shared daemons and launchers that change names or directories
+may not qualify. NotchBot does not take control of these processes.
+
+If an adapter returns the PID of a newly launched dedicated group leader,
+it can call `track_process` with `id` and `pid` after the grant. This skips
+the working-directory match only. The server verifies the process identity,
+client ancestry, executable and start time. Never use a shared worker PID.
+PID tracking is optional and does not change the release obligation.
+
+If a tool independently measures the job, it can supply optional `peakBytes`
+and `sampleCount` on `release_slot`. Never substitute host RAM changes.
+Only completed, successful runs with at least three samples contribute.
+Invalid telemetry does not block release. Local measurements take precedence.
+Usage distinguishes observed and reported peaks. Reports can raise the budget
+but cannot lower it below the locally measured estimate. MCP samples cannot
+lower an independently learned CLI budget. The scheduler still checks live
+load and applies its existing admission caps.
+
+Activity warns about sessions or individual jobs above 24 GiB for one minute,
+over 50% of machine CPU for two minutes with waiting work, over 100 processes
+for 30 seconds, or six nested processes of the same name within a job. It also
+shows sustained memory pressure, swap growth of at least 1 GiB in a minute and
+home-volume capacity below 50 GB. Below 25 GB the scheduler holds new starts.
+Warnings never stop or reprioritize work. Cleanup lists observed job processes
+and direct session children that outlive their original owner, plus disconnected
+native reservations. Coverage depends on available process identities and
+sampling. Investigate survivors in Activity Monitor before taking action.
+
+## Manual cleanup
+
+Opening Cleanup (⌘4) starts a read-only scan of repositories directly below
+~/DEV once per dashboard window. Rescan refreshes it. Add repository remembers
+additional roots locally. The donut and ranked bars group allocated bytes by
+primary checkout. Select a segment or row to filter by project. Status buttons
+narrow the list further, and ≥ marks a partial sum with unmeasured checkouts.
+Percentages use measured bytes. Review includes all explicitly selected rows
+across filters. Why? shows each completed check, the local Git reference and
+commit used for ancestry, the last observed change and any ignored entries.
+Ignored directories count as single entries. Eligibility is a scan result.
+The queue and open files are checked again during manual removal. Linked checkouts can
+live anywhere. The primary checkout is excluded. Keep protects an entry by path.
+A scan never selects, archives or removes a checkout. Sizes are allocated file
+blocks, not a promise of net savings after APFS sharing and backups.
+
+Only a clean named branch merged into the local origin/HEAD (fallback main)
+with at least six hours of inactivity is eligible. No network fetch is made.
+Detached, unverified, locked, busy or modified checkouts need separate review.
+NotchBot also checks Git operations, index flags, nested repositories, active
+sessions, matching queue projects and observable open files. These checks are
+best effort. Close tools using the checkout before confirming.
+
+Select all eligible marks only visible candidates, excluding kept entries.
+Review the selected paths and expand ignored directories or files before
+confirming. ZIP backups are off by default for each batch. Remove without
+backup discards ignored files with the checkout. Git cannot recover them.
+The branch and commits stay in Git. Removal always uses git worktree remove
+without force and requires a fresh check against the preview.
+
+After confirmation, the sheet stays open while each worktree is checked and
+removed. The dashboard updates once at the end. Review any skipped paths and
+their reasons before choosing Done.
+
+With the backup switch enabled, NotchBot creates a private directory under
+~/.notchbot/backups for each checkout, writes manifest.json and checkout.zip
+including ignored files, tests the archive and repeats the checks. A failed
+backup prevents removal and may leave a partial archive. Archives can contain
+secrets and remain locally until you manage them yourself.
+
+To recover, read the manifest and use git worktree add from the original
+repository with a free destination and the recorded branch (or --detach and
+the recorded commit). Extract checkout.zip separately. Copy back the files
+you need, excluding the archived .git pointer, which belongs to the old checkout.
 
 ## Agent workflow
 
@@ -44,10 +178,10 @@ exits. Detached or system-managed processes are not automatically stopped.
 
 ## Manual priority
 
-In **Resources → Waiting**, click **Move to front** (up arrow to line), use the
+In **Queue → Waiting**, click **Move to top**, use the
 step arrows, or drag a job onto another row. Use **Pause queue** first if you
 want to arrange several jobs before they start. Only waiting jobs can move.
-Running work continues. Reordering cannot override a pause or memory pressure.
+Running work continues. **Undo** restores the last order while the waiting list is unchanged. Reordering cannot override a pause or memory pressure.
 The wrapper reports a manual change on stderr, even when the very next claim
 succeeds. The MCP client sees the last change in `priorityNotice` and
 `job.priorityChange` and the current one-based `queuePosition` while waiting.
@@ -148,6 +282,7 @@ swift test --jobs 2
 python3 scripts/test-resource-manager.py
 python3 scripts/test-resource-priority.py
 python3 scripts/test-mcp-wait.py
+python3 scripts/test-mcp-memory.py  # needs ffmpeg
 python3 -B scripts/test_resource_guard.py
 bash build-app.sh
 python3 scripts/test-queue-setup.py
@@ -155,7 +290,7 @@ python3 scripts/test-queue-setup.py
 .build/debug/NotchBot --resource-preview
 ```
 
-The explicit `--resource-preview` flag opens the Resources tab in the notch
+The explicit `--resource-preview` flag opens the queue in the notch
 without starting the session monitor. By default its controls affect live jobs.
 For a disposable debug preview, set `NOTCHBOT_RESOURCE_DIR` to an empty temporary
 directory for both the CLI and the preview process.

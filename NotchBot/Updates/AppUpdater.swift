@@ -100,7 +100,7 @@ final class AppUpdater {
     }
 
     private var canRestart: Bool {
-        !QueueSetup.isOpen && NSApp.modalWindow == nil
+        !QueueSetup.isOpen && NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
     }
 
     /// Same-volume atomic exchange. An interrupted or refused rename leaves both bundles intact.

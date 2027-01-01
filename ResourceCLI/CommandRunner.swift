@@ -100,8 +100,12 @@ func spawnCommand(_ command: [String]) throws -> Int32 {
 
 func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
     guard let owner = ProcessIdentity.identify(getpid()) else { throw CLIError.identity }
-    let job = ResourceJob(title: options.title ?? URL(fileURLWithPath: options.command[0]).lastPathComponent,
+    var job = ResourceJob(title: options.title ?? URL(fileURLWithPath: options.command[0]).lastPathComponent,
                           agent: options.agent, project: options.project, kind: options.kind, owner: owner)
+    job.applicationBundleID = JobApplication.bundleIdentifier(forExecutable: options.command[0])
+    let executable = URL(fileURLWithPath: options.command[0]).lastPathComponent.lowercased()
+    job.workload = ResourceJob.toolFamilies.contains(executable)
+        ? executable : "other"
     let cancel = Cancellation()
     let initialPosition = try queue.submit(job)
     stderr("[NotchBot] Queued \(job.id.uuidString) at #\(initialPosition)")
@@ -123,6 +127,7 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
                     stderr("[NotchBot] \(change.message)")
                     lastChange = change
                 }
+                if status.granted { job = status.job }
                 if !status.granted {
                     guard let reason = status.reason, let position = status.queuePosition else { throw QueueError.invalidState }
                     let update = "Waiting at #\(position): \(reason)"
@@ -144,6 +149,11 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
         let pid = try spawnCommand(options.command)
         child = pid
         try queue.attachChild(job.id, owner: owner, group: pid)
+        job.childGroup = pid
+        let sampler = JobSampler()
+        var samples = 0
+        var peak: UInt64 = 0
+        var nextSample = Date.distantPast
         var code: Int32?
         var cancelled = false
         var terminatingAt: Date?
@@ -158,6 +168,13 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
             }
             // Child process groups may contain still-active worker processes.
             if code != nil && !ProcessIdentity.groupAlive(pid) { break }
+            if !cancelled && Date() >= nextSample {
+                nextSample = Date().addingTimeInterval(1)
+                if let bytes = sampler.sample(jobs: [job])[job.id]?.memoryBytes, bytes > 0 {
+                    samples += 1
+                    peak = max(peak, bytes)
+                }
+            }
             if try cancel.isRequested || queue.job(job.id).cancelRequested {
                 cancelled = true
                 if terminatingAt == nil {
@@ -171,7 +188,7 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
         }
         child = nil
         let result = cancelled ? 130 : (code ?? 1)
-        try queue.finish(job.id, owner: owner, code: result, cancelled: cancelled)
+        try queue.finish(job.id, owner: owner, code: result, cancelled: cancelled, peakBytes: samples >= 3 ? peak : nil)
         stderr("[NotchBot] Finished \(job.id.uuidString), exit \(result)")
         return result
     } catch {

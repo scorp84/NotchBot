@@ -4,9 +4,15 @@ import ResourceCore
 struct ResourceJobRow: View {
     @ObservedObject var store: ResourceStore
     let job: ResourceJob
+    let compact: Bool
     var position: Int?
     var last = false
     var reason: String?
+    var paused = false
+    var usage: JobUsage?
+    var expanded = false
+    var toggleProcesses: (() -> Void)?
+
     @State private var hovering = false
     @State private var confirming: Change?
 
@@ -24,14 +30,6 @@ struct ResourceJobRow: View {
             case .release: return "The agent disconnected. Only release this slot after verifying the external workload has ended."
             }
         }
-
-        var icon: String {
-            switch self {
-            case .cancel: return "xmark.circle"
-            case .stop, .request: return "stop.circle"
-            case .release: return "lock.open"
-            }
-        }
     }
 
     private func change(ownerAlive: Bool) -> Change? {
@@ -42,125 +40,239 @@ struct ResourceJobRow: View {
         return job.isReservation ? .request : .stop
     }
 
-    private var metadata: String {
-        [job.agent, job.project, job.kind.rawValue.capitalized, job.isReservation ? "MCP slot" : ""]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
+    private var harness: Harness? {
+        Harness.allCases.first { job.agent.localizedCaseInsensitiveContains($0.rawValue) }
     }
 
-    private func detail(ownerAlive: Bool) -> String {
-        if let reason {
-            if let change = job.priorityChange {
-                return "Reordered #\(change.fromPosition) → #\(change.toPosition) · " + reason
-            }
-            return reason
-        }
-        if job.state.terminal {
-            return job.state.rawValue.capitalized + (job.exitCode.map { " · Exit \($0)" } ?? "")
-        }
-        if !ownerAlive { return job.isReservation ? "Disconnected · slot reserved" : "Owner exited · awaiting process group" }
-        if job.cancelRequested { return job.isReservation ? "Stop requested" : "Stopping…" }
-        return job.isReservation ? "Slot granted" : "Running"
+    private var waitingMetadata: String { [job.project, job.agent, !job.hasProfile || compact ? "" : store.snapshot?.queue.budget(for: job).label ?? ""].joinedQueueMetadata }
+
+    private var waitingDetail: String {
+        [job.priorityChange?.message, reason].compactMap { $0 }.joinedQueueMetadata
     }
 
     var body: some View {
         let alive = job.state != .running || job.owner.isAlive
         let action = change(ownerAlive: alive)
-        let status = detail(ownerAlive: alive)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                marker.frame(width: 19)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(job.title)
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                    Text(metadata)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(1)
-                    Text(status)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(!alive || job.cancelRequested ? AgentState.waiting.color : .white.opacity(0.84))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .help([job.title, metadata, status].joined(separator: "\n"))
-                if let position {
-                    HStack(spacing: 0) {
-                        control("arrow.up.to.line", "Move to front") { move(to: 0) }
-                            .disabled(position == 0)
-                        control("chevron.up", "Move up") { move(to: position - 1) }
-                            .disabled(position == 0)
-                        control("chevron.down", "Move down") { move(to: position + 1) }
-                            .disabled(last)
-                    }
-                }
-                if let action {
-                    control(action.icon, action.rawValue, tint: AgentState.failed.color) {
-                        confirming = confirming == action ? nil : action
-                    }
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if position != nil || job.state == .running {
+                queueRow(ownerAlive: alive, action: action)
+            } else {
+                recentRow
             }
             if let action, confirming == action {
-                Text(action.message)
-                    .font(.system(size: 11))
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 14) {
-                    Spacer()
-                    Button("Keep") { confirming = nil }
-                    Button(action.rawValue) { confirm(action) }
-                        .foregroundStyle(AgentState.failed.color)
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .buttonStyle(.plain)
-                .frame(height: 24)
+                confirmation(action)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.white.opacity(hovering || confirming != nil ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .background(.white.opacity(hovering || confirming != nil ? 0.025 : 0), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .contextMenu {
-            if let position {
-                Button("Move to front") { move(to: 0) }.disabled(position == 0)
-                Button("Move up") { move(to: position - 1) }.disabled(position == 0)
-                Button("Move down") { move(to: position + 1) }.disabled(last)
-                Divider()
-                Button("Cancel job…", role: .destructive) { confirming = .cancel }
-            }
+        .contextMenu { jobActions(action) }
+    }
+
+    @ViewBuilder private func jobActions(_ action: Change?) -> some View {
+        if let position, position > 0 || !last {
+            Button("Move to top") { store.move(job.id, to: 0) }.disabled(position == 0 || store.updating)
+            Button("Move up") { store.move(job.id, by: -1) }.disabled(position == 0 || store.updating)
+            Button("Move down") { store.move(job.id, by: 1) }.disabled(last || store.updating)
+            Divider()
+        }
+        if let action {
+            Button(action.rawValue + "…", role: .destructive) { confirming = action }
+                .disabled(store.updating)
         }
     }
 
-    @ViewBuilder private var marker: some View {
-        if let position {
-            Text("\(position + 1)").font(.system(size: 11, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.75))
-                .accessibilityLabel("Queue position \(position + 1)")
+    private func queueRow(ownerAlive: Bool, action: Change?) -> some View {
+        let running = position == nil
+        let multiple = position != nil && (position != 0 || !last)
+        let warning = running ? runningStatus(ownerAlive: ownerAlive) : nil
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                if multiple, let position {
+                    Text("\(position + 1)").font(.caption.monospacedDigit()).foregroundStyle(QueueDisplay.sub)
+                        .frame(width: 16).accessibilityLabel("Queue position \(position + 1)")
+                } else if !running {
+                    Color.clear.frame(width: 16)
+                }
+                if running, let toggleProcesses {
+                    Button(action: toggleProcesses) {
+                        HStack(spacing: 10) {
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(QueueDisplay.mint)
+                                .frame(width: 16).accessibilityHidden(true)
+                            jobIdentity
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(expanded ? "Hide resource details" : "Show resource details")
+                    .help(expanded ? "Hide resource details" : "Show resource details")
+                } else {
+                    jobIdentity.help([job.title, waitingDetail].joined(separator: "\n"))
+                }
+                elapsed(since: running ? job.startedAt : job.submittedAt, title: running ? "Elapsed" : "Wait time")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(running ? QueueDisplay.ink : QueueDisplay.sub)
+                    .frame(width: 62, alignment: .trailing)
+                if action != nil || multiple {
+                    Menu { jobActions(action) } label: { Image(systemName: "ellipsis") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .frame(width: 25, height: 28).accessibilityLabel("Actions for \(job.title)")
+                } else {
+                    Color.clear.frame(width: 25, height: 28)
+                }
+            }
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(QueueDisplay.gold).font(.callout).padding(.leading, compact ? 62 : 66)
+            }
+            if expanded && running {
+                HStack(spacing: 14) {
+                    if compact { Text("GPU " + (usage?.gpu?.rawValue ?? QueueDisplay.unavailable)) }
+                    if let budget = job.admittedGiB { Text("Budget \(budget) GiB") }
+                    if let name = usage?.mainProcess?.name { Text(name).lineLimit(1) }
+                }
+                .font(.system(size: 12).monospacedDigit()).foregroundStyle(QueueDisplay.sub)
+                .padding(.leading, compact ? 62 : 66)
+                if !compact {
+                    QueueProcessTree(processes: usage?.processes ?? [], primaryPID: usage?.mainProcess?.pid)
+                        .padding(.leading, 26)
+                }
+            }
+        }.padding(.vertical, compact ? 12 : 16)
+    }
+
+    private var jobIdentity: some View {
+        HStack(spacing: 10) {
+            ApplicationIcon(process: usage?.mainProcess, bundleID: job.applicationBundleID, size: compact ? 26 : 30) {
+                agentMark(size: compact ? 26 : 30)
+            }
+            jobLabels
+        }
+    }
+
+    private func inlineMetric(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 5) {
+            Text(label).foregroundStyle(QueueDisplay.muted)
+            Text(value).monospacedDigit().foregroundStyle(QueueDisplay.ink)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var jobLabels: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(job.title).font(.system(size: compact ? 14 : 15, weight: .semibold)).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 14) {
+                Text(position == nil ? [job.project, job.agent, job.isReservation ? "MCP slot" : ""].joinedQueueMetadata : waitingMetadata)
+                    .foregroundStyle(QueueDisplay.sub).lineLimit(1).truncationMode(.middle)
+                if job.state == .running {
+                    Spacer(minLength: 0)
+                    inlineMetric("CPU", QueueDisplay.percent(usage?.cpu))
+                    inlineMetric("RAM", QueueDisplay.memory(usage?.memoryBytes))
+                    if !compact {
+                        inlineMetric("GPU", usage?.gpu?.rawValue ?? QueueDisplay.unavailable)
+                            .help("Job GPU activity · — means no reliable reading")
+                    }
+                }
+            }.font(.system(size: compact ? 12 : 13))
+            if let position, !paused, let reason, position == 0 || (!compact && reason != "Waiting for earlier job") {
+                Text(reason).foregroundStyle(QueueDisplay.sub).font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let priority = job.priorityChange, position != nil {
+                Text(priority.message).font(.caption).foregroundStyle(QueueDisplay.gold)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func runningStatus(ownerAlive: Bool) -> String? {
+        if !ownerAlive {
+            return job.isReservation ? "Disconnected · slot reserved" : "Owner exited · awaiting process group"
+        }
+        if job.cancelRequested {
+            return job.isReservation ? "Stop requested" : "Stopping…"
+        }
+        return nil
+    }
+
+    private func elapsed(since start: Date?, title: String) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let time = QueueDisplay.elapsed(since: start, now: context.date)
+            Text(time)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .accessibilityLabel(title)
+                .accessibilityValue(start == nil ? "Unavailable" : time)
+        }
+    }
+
+    private var recentRow: some View {
+        HStack(spacing: 10) {
+            ApplicationIcon(bundleID: job.applicationBundleID, size: 22) {
+                Image(systemName: job.state == .completed ? "checkmark.circle" : "minus.circle")
+                    .font(.system(size: 15))
+                    .foregroundStyle(job.state == .completed ? QueueDisplay.mint : QueueDisplay.sub)
+            }
+            jobText(title: job.title, subtitle: waitingMetadata, fontSize: 13)
+            Spacer(minLength: 8)
+            Text(job.state.rawValue.capitalized + (job.exitCode.map { " · Exit \($0)" } ?? ""))
+                .font(.system(size: 12))
+                .foregroundStyle(QueueDisplay.sub)
+        }
+        .frame(minHeight: 49)
+    }
+
+    private func jobText(title: String, subtitle: String, fontSize: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: fontSize, weight: .semibold))
+                .foregroundStyle(QueueDisplay.ink)
+                .lineLimit(1)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: compact ? 12 : 13))
+                    .foregroundStyle(QueueDisplay.sub)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func agentMark(size: CGFloat) -> some View {
+        if let harness {
+            HarnessIcon(harness: harness, size: size)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
         } else {
-            let success = job.state == .completed
-            let running = job.state == .running
-            Image(systemName: running ? "play.circle.fill" : success ? "checkmark.circle" : "minus.circle")
-                .foregroundStyle(running || success ? AgentState.done.color : .white.opacity(0.65))
+            Image(systemName: "terminal")
+                .font(.system(size: size * 0.73, weight: .medium))
+                .foregroundStyle(QueueDisplay.sub)
+                .frame(width: size, height: size)
                 .accessibilityHidden(true)
         }
     }
 
-    private func control(_ icon: String, _ title: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 24, height: 26)
-                .contentShape(Rectangle())
+    private func confirmation(_ action: Change) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(action.message)
+                .font(.system(size: 12))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Keep") { confirming = nil }
+                    .buttonStyle(QueueActionStyle(height: 27))
+                Button(action.rawValue) { confirm(action) }
+                    .buttonStyle(QueueActionStyle(height: 27, tint: AgentState.failed.color))
+                    .disabled(store.updating)
+            }
         }
-        .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel("\(title), \(job.title)")
-    }
-
-    private func move(to index: Int) {
-        store.perform { [id = job.id] in try $0.move(id, to: index) }
+        .padding(10)
+        .background(AgentState.failed.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.bottom, 8)
     }
 
     private func confirm(_ change: Change) {
@@ -169,11 +281,12 @@ struct ResourceJobRow: View {
             if change == .release {
                 try queue.releaseOrphanedReservation(id)
             } else {
-                // A waiting job can start while its confirmation is open.
-                let current = try queue.job(id)
-                guard current.state == (change == .cancel ? .waiting : .running) else { throw QueueError.invalidState }
-                try queue.cancel(id)
+                try queue.cancel(id, expectedState: change == .cancel ? .waiting : .running)
             }
         }
     }
+}
+
+private extension [String] {
+    var joinedQueueMetadata: String { filter { !$0.isEmpty }.joined(separator: " · ") }
 }

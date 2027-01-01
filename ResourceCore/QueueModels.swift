@@ -50,7 +50,18 @@ public struct ResourceJob: Codable, Identifiable, Equatable {
     public var finishedAt: Date?
     public var owner: ProcessIdentity
     public var childGroup: Int32?
+    /// Optional for older clients and commands without an enclosing .app.
+    public var applicationBundleID: String?
     public var cancelRequested = false
+    public var workload: String?
+    public static let toolFamilies = ["xcodebuild", "swift", "gradlew", "gradle", "blender", "ffmpeg", "emulator", "simulator"]
+    public var hasProfile: Bool {
+        !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (!isReservation || (project != "Native tools" && Self.toolFamilies.contains(workload ?? "")))
+    }
+    public var peakSource: PeakSource?
+    public var peakBytes: UInt64?
+    public var admittedGiB: Int?
     public var exitCode: Int32?
 
     public init(title: String, agent: String, project: String, kind: JobClass, owner: ProcessIdentity, mode: JobMode = .managedCommand) {
@@ -64,6 +75,7 @@ public struct ResourceJob: Codable, Identifiable, Equatable {
 }
 
 public struct QueueState: Codable, Equatable {
+    public static let peakBusyReason = "Another render, device test or heavy job is active"
     public var paused = false
     public var jobs: [ResourceJob] = []
     public init() {}
@@ -96,6 +108,9 @@ public struct QueueState: Codable, Equatable {
 
     private func capacityBlock(for job: ResourceJob, metrics: ResourceMetrics) -> String? {
         let active = running
+        if let space = metrics.diskFreeBytes, space < 25_000_000_000 {
+            return "Less than 25 GB free on the home volume · review Cleanup"
+        }
         if metrics.thermal == "serious" || metrics.thermal == "critical" { return "Mac needs to cool down" }
         if metrics.cpuLoad > 0.8 { return "CPU load is high" }
         if job.kind.gpuIntensive, let gpu = metrics.gpuLoad, gpu > 0.85 { return "GPU load is high" }
@@ -103,7 +118,7 @@ public struct QueueState: Codable, Equatable {
             return "Unmanaged workload: \(external.name)"
         }
         let peakActive = active.contains { $0.kind.peak }
-        if peakActive && job.kind.peak { return "Another render, device test or heavy job is active" }
+        if peakActive && job.kind.peak { return Self.peakBusyReason }
         if active.count >= 2 { return "Both slots occupied" }
         if let other = active.first {
             if other.cancelRequested || !other.owner.isAlive { return "Waiting for previous job to finish" }
@@ -121,8 +136,8 @@ public struct QueueState: Codable, Equatable {
         }
         // Advisory working-set budget; macOS owns actual RAM allocation.
         let physicalGiB = Int(metrics.memoryBytes / 1_073_741_824)
-        let reserved = active.reduce(0) { $0 + min($1.kind.estimatedRAMGiB, max(1, physicalGiB / 2)) }
-        let estimate = min(job.kind.estimatedRAMGiB, max(1, physicalGiB / 2))
+        let reserved = active.reduce(0) { $0 + min($1.admittedGiB ?? budget(for: $1).gib, max(1, physicalGiB / 2)) }
+        let estimate = min(budget(for: job).gib, max(1, physicalGiB / 2))
         if reserved + estimate > max(1, physicalGiB - max(4, physicalGiB / 4)) {
             return "Insufficient estimated RAM budget"
         }
@@ -154,4 +169,9 @@ public struct ReservationStatus: Codable {
 public struct QueueSnapshot: Codable {
     public var queue: QueueState
     public var metrics: ResourceMetrics
+
+    public init(queue: QueueState, metrics: ResourceMetrics) {
+        self.queue = queue
+        self.metrics = metrics
+    }
 }

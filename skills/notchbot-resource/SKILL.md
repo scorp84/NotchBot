@@ -35,16 +35,25 @@ Do not start a second copy if a wait is still active.
 ## Native MCP tools (for example XcodeBuildMCP)
 
 Use the local `notchbot-resource` MCP:
-1. `request_slot` with class, title, agent and project. Save UUID.
+1. `request_slot` with class, title, agent and project. Save UUID. When the
+   server advertises `tool`, include the known executable family (e.g.
+   `xcodebuild` for an Xcode build) and use the exact project folder name for
+   `project`. Omit unknown tool names. Do not send arguments or paths.
 2. Call `poll_slot` once with `id` and `waitSeconds: 50` (shorter only for a
    shorter client timeout). The local server waits. Do not query status or
    run a model loop while it waits. On `timeout: true`, repeat with the same
    UUID. Start only on `granted: true`. Never start after cancellation or
    disconnection. To abandon a timed-out wait, release it with success=false.
 3. Run only the already authorized native workload. Retain the reservation while
-   any associated test/render is still running.
+   any associated test/render is still running. If the server offers
+   `track_process` and the tool returns a new dedicated process group leader
+   PID, you may pass it with the slot UUID for memory sampling. Never infer
+   a PID. A tracking failure does not release the slot.
 4. Call `release_slot` with UUID and success boolean after the actual work and
-   cleanup end, even on failure. If status shows stop requested, stop your own
+   cleanup end, even on failure. Only if the server advertises these fields and
+   the native tool provides a measured job-specific RAM peak and at least three
+   one-second samples, include `peakBytes` and `sampleCount`. Never estimate these
+   values or use system-wide memory. If status shows stop requested, stop your own
    workload safely and release. A disconnected reservation may need manual release.
 
 Do not reserve a slot and then call the CLI wrapper for the same job; this

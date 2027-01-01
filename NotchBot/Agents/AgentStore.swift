@@ -9,7 +9,7 @@ final class AgentStore: ObservableObject {
     @Published private(set) var workedToday: TimeInterval = 0
     @Published private(set) var cursorConnected = HookInstaller.isCursorInstalled
     @Published private(set) var claudeConnected = HookInstaller.isClaudeInstalled
-    /// Plan windows read from the harnesses' own local files (Claude, Codex).
+    /// Plan windows read from local snapshots (Claude, Codex, Cursor).
     @Published private(set) var plans: [PlanUsage] = []
     @Published private(set) var now = Date()
 

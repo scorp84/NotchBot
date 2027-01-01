@@ -25,29 +25,26 @@ You start three agents, switch back to your own work, and find out twenty minute
 
 NotchBot watches the session files those tools already write, and puts the answer where your eyes already are.
 
-<p align="center">
-  <img src="docs/media/tray.gif" width="720" alt="The notch tray open on plan usage: Claude at 81% of the weekly window, Codex at 36%, with live sessions underneath">
-</p>
+## New in [1.2.0](https://github.com/scorp84/NotchBot/releases/tag/v1.2.0)
 
-## New in [1.1.1](https://github.com/scorp84/NotchBot/releases/tag/v1.1.1)
+- **Manage the queue from the notch.** Hover to see agent activity and jobs by project. Click **Queue** or a waiting job to change the order. Click **Activity** to return.
+- **See where your Mac’s resources go.** Open **Dashboard** to follow CPU, GPU and memory use, inspect a running job’s processes and check plan reset times.
+- **Get better RAM estimates.** After three qualifying runs, the queue uses recent memory peaks for the same project, job class and tool to estimate what the next run needs.
+- **Review old Git worktrees.** **Cleanup** shows disk usage and explains which worktrees qualify for removal. You choose what to remove and whether to make a ZIP backup. [Read the cleanup checks](docs/resource-manager.md#manual-cleanup).
 
-- **Automatic updates.** NotchBot checks GitHub Releases daily and installs the latest stable build when the queue is empty. A paused queue, running jobs, waiting jobs and an open setup window postpone the restart.
-- **Fewer agent calls.** Codex, Claude Code and Cursor can wait locally for up to 50 seconds per MCP request. Reordering still works while they wait.
-- **Clearer setup.** The new Resource Queue window shows which agents have hooks installed. Select agents to connect or refresh their setup. The ellipsis menu holds the disconnect action.
-
-Already on 1.1.0? [Install 1.1.1](#install) once, then open **Set Up Agent Queue… → Apply Queue Settings** and restart the selected agents to enable long polling.
+**Upgrading?** Version 1.1.1 can update automatically when the queue is idle. On older versions, [install 1.2.0](#install). To refresh the queue helper and MCP instructions, open **Set Up Agent Queue…**, choose **Apply Queue Settings** and restart the selected agents.
 
 ## One queue for your Mac
 
 A Blender render is next in line, but you need the Android UI tests to sign off a release.
-Open **Resources** and drag the tests above the render, or click **Move to front**.
+Open **Queue** and drag the tests above the render, or click **Move to top**.
 Both agents get their new positions on the next queue check. Anything already running keeps going.
 
 <p align="center">
   <img src="docs/media/resource-queue.png" width="488" alt="NotchBot Resources with release tests moved from second to first, ahead of the Blender render">
 </p>
 
-- **See what’s busy.** Check CPU, GPU, memory pressure and temperature, alongside running jobs and the reason each waiting job is held.
+- **See what’s busy.** Check CPU, GPU, RAM, memory pressure and thermal state, alongside running jobs and the reason each waiting job is held.
 - **Keep coding.** Edits, Git, lint and small tests stay outside the queue. Two builds can overlap, and a build can run alongside a render or device test when there’s room.
 - **Protect shared memory.** NotchBot checks macOS memory pressure and estimates available unified memory before starting work. Renders and simulator or emulator tests take turns.
 - **Pause new starts.** Reorder the waiting list while current jobs finish. Resume when you’re ready.
@@ -56,15 +53,18 @@ Both agents get their new positions on the next queue check. Anything already ru
 
 ## What you get
 
-**While they work.** A mark for each agent on the left wing of the notch. Claude hops, Codex turns, Cursor tilts, and a light sweeps the bottom edge for as long as something is busy. The right wing shows a live wave and, when more than one agent is going, the count.
+**While they work.** A coral wave and a count show active sessions. The other
+side shows CPU use and a memory-pressure indicator. Approval requests and
+recent completions take priority over the wave.
 
-**When one needs you.** An amber bell, a pulsing ring, and a banner that stays up. This is the whole point. Permission prompts and questions stop being something you discover later.
+**When one finishes.** Click the banner to jump back to the app or terminal.
+The menu lets you turn off finish banners and sounds.
 
-**When one finishes.** The notch drops a small banner — *Claude finished · 4m 12s* — and plays a soft sound. Click it to jump straight back into that app, or the terminal running it.
-
-**How much plan is left.** Hover and the meters sit above the sessions. Claude shows the weekly window and the 5-hour window. Codex shows its window, the plan name, and any credit balance the app already recorded. The bar keeps the agent’s color, turns amber past 75%, and red past 90%. Once a limit is that hot and nothing more urgent is going on, the percentage shows in the notch itself.
-
-**When you hover.** Every session under those meters: title, project, the live step (`$ swift test`, `Editing Login.swift`, `Thinking…`), elapsed time, Codex sub-agents, and today’s finished count. Click a row to focus that session.
+**Dashboard.** Click **Dashboard** in the notch or **Show Dashboard** in the
+menu bar. Switch between **Activity** (⌘1), **Queue** (⌘2), **Usage** (⌘3) and **Cleanup** (⌘4).
+Use ⌘F to filter the current view. Click a running job in Activity to inspect
+its process tree. Usage shows local plan windows, reset times and the age of
+the latest reading.
 
 The menu-bar ✦ icon turns sounds, the finish banner, and launch-at-login on or off.
 
@@ -128,6 +128,9 @@ Restart the agents. In Codex, review the two new entries in `/hooks`.
 
 Hooks catch common commands. For custom scripts, wrap the whole job with
 `~/.local/bin/notchbot-resource run`. Native tools can reserve a slot over MCP.
+With the project and tool specified, NotchBot uses matching CLI and MCP runs
+to estimate RAM across agents. It learns from observed or tool-reported peaks
+after three successful, measured runs.
 See the [examples and scheduling rules](docs/resource-manager.md).
 
 Before uninstalling, select the connected agents and choose **Disconnect Selected…**
@@ -144,7 +147,7 @@ from the ellipsis menu to remove their integrations. The shared helper and queue
 
 Connecting only adds NotchBot’s own entries. Your existing hooks and settings stay, and the file it edits gets a `.notchbot-backup` beside it.
 
-The meters are read from the snapshots Claude and Codex already keep locally (`~/.claude.json`, Codex `rate_limits` events). Cursor has no local usage file, so it doesn’t get a meter. Nothing here calls their APIs.
+Usage comes from local Claude and Codex snapshots. When available, the local CodexBar display snapshot also supplies plan windows, including Cursor. NotchBot does not call provider APIs.
 
 ## Private by default
 
@@ -160,6 +163,7 @@ in `~/.notchbot/`. Backups can contain private agent settings. Keep them private
 swift build -c release
 .build/release/NotchBot --dump          # print every session the monitors can see
 open dist/NotchBot.app --args --show    # open the tray
+open dist/NotchBot.app --args --dashboard
 open dist/NotchBot.app --args --peek    # play the finish banner
 bash scripts/make-dmg.sh                # pack dist/NotchBot.app into a disk image
 bash scripts/release-notarized.sh 1.2.0 # Developer ID signature, notarize, staple

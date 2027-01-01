@@ -28,7 +28,7 @@ func serveMCP(queue: ResourceQueue) {
                 let requested = params["protocolVersion"] as? String ?? "2024-11-05"
                 let supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
                 result = ["protocolVersion": supported.contains(requested) ? requested : "2025-06-18",
-                          "capabilities": ["tools": [:]], "serverInfo": ["name": "notchbot-resource", "version": "1.1.1"]]
+                          "capabilities": ["tools": [:]], "serverInfo": ["name": "notchbot-resource", "version": "1.2.0"]]
             case "ping": result = [:]
             case "tools/list":
                 result = ["tools": [
@@ -38,17 +38,24 @@ func serveMCP(queue: ResourceQueue) {
                         "type": "object", "properties": ["id": ["type": "string"]], "required": ["id"]], "annotations": ["readOnlyHint": true]],
                     ["name": "run_instructions", "description": "Get the queue-aware wrapper syntax for a heavy command; execute it through your normal shell tool.",
                      "inputSchema": ["type": "object", "properties": [:]], "annotations": ["readOnlyHint": true]],
-                    ["name": "request_slot", "description": "Queue a cooperative reservation before using a heavy native tool. Call poll_slot with waitSeconds=50 until granted; always release when the workload really ends. Do not combine with the CLI wrapper for the same job.",
+                    ["name": "request_slot", "description": "Queue a cooperative reservation before using a heavy native tool. Call poll_slot with waitSeconds=50 until granted; always release when the workload really ends. Include the project folder name and exact tool family when known to enable adaptive RAM budgets. Never guess. Do not combine with the CLI wrapper for the same job.",
                      "inputSchema": ["type": "object", "properties": [
                         "title": ["type": "string"], "agent": ["type": "string"], "project": ["type": "string"],
+                        "tool": ["type": "string", "enum": ResourceJob.toolFamilies],
                         "class": ["type": "string", "enum": JobClass.allCases.map(\.rawValue)]],
                         "required": ["title", "class"]], "annotations": ["readOnlyHint": false, "destructiveHint": false]],
                     ["name": "poll_slot", "description": "Use waitSeconds=50 to wait locally without repeated model calls. On timeout repeat with the same id. Start only if granted. Respect priorityNotice. On stop, clean up and release.",
                      "inputSchema": ["type": "object", "properties": ["id": ["type": "string"],
                          "waitSeconds": ["type": "integer", "minimum": 0, "maximum": 50, "default": 0]], "required": ["id"]],
                      "annotations": ["readOnlyHint": false, "destructiveHint": false]],
-                    ["name": "release_slot", "description": "Release your reservation only after the actual external workload has ended; pass success=false if it failed.",
-                     "inputSchema": ["type": "object", "properties": ["id": ["type": "string"], "success": ["type": "boolean"]], "required": ["id", "success"]],
+                    ["name": "track_process", "description": "Optional after grant: identify the native tool’s own newly launched process group leader for RAM sampling when its working directory differs. Only pass a PID explicitly returned by the tool. Never guess or pass a shared worker.",
+                     "inputSchema": ["type": "object", "properties": ["id": ["type": "string"],
+                         "pid": ["type": "integer", "minimum": 2, "maximum": 2147483647]], "required": ["id", "pid"]],
+                     "annotations": ["readOnlyHint": false, "destructiveHint": false]],
+                    ["name": "release_slot", "description": "Release your reservation only after the actual external workload has ended; pass success=false if it failed. Only include peakBytes and sampleCount for actual job-specific memory measured by the tool at one-second intervals. Never estimate or report system memory.",
+                     "inputSchema": ["type": "object", "properties": ["id": ["type": "string"], "success": ["type": "boolean"],
+                        "peakBytes": ["type": "integer", "minimum": 1],
+                        "sampleCount": ["type": "integer", "minimum": 3]], "required": ["id", "success"]],
                      "annotations": ["readOnlyHint": false, "destructiveHint": false]]
                 ]]
             case "tools/call":
@@ -66,9 +73,16 @@ func serveMCP(queue: ResourceQueue) {
                 case "request_slot":
                     guard let owner, let title = args["title"] as? String, !title.isEmpty,
                           let raw = args["class"] as? String, let kind = JobClass(rawValue: raw) else { throw CLIError.usage }
-                    let job = ResourceJob(title: title, agent: args["agent"] as? String ?? "MCP",
+                    var job = ResourceJob(title: title, agent: args["agent"] as? String ?? "MCP",
                                           project: args["project"] as? String ?? "Native tools", kind: kind,
                                           owner: owner, mode: .reservation)
+                    if let tool = args["tool"] {
+                        guard let family = tool as? String, ResourceJob.toolFamilies.contains(family),
+                              let project = args["project"] as? String, project.count <= 100,
+                              !project.contains("/"), !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              project != "Native tools" else { throw CLIError.usage }
+                        job.workload = family
+                    }
                     let position = try queue.submit(job)
                     value = try object(ReservationStatus(job: job, granted: false, reason: "Call poll_slot with waitSeconds=50",
                                                          queuePosition: position))
@@ -81,11 +95,25 @@ func serveMCP(queue: ResourceQueue) {
                         continue
                     }
                     guard !waits.isWaiting(uuid) else { throw QueueError.invalidState }
-                    value = try object(queue.pollReservation(uuid, owner: owner, metrics: .sample()))
+                    let status = try queue.pollReservation(uuid, owner: owner, metrics: .sample())
+                    waits.memory.granted(status)
+                    value = try object(status)
+                case "track_process":
+                    guard let raw = args["id"] as? String, let uuid = UUID(uuidString: raw),
+                          let pid = args["pid"] as? Int32, pid > 1 else { throw CLIError.usage }
+                    try waits.memory.pin(uuid, pid: pid)
+                    value = ["tracking": true]
                 case "release_slot":
                     guard let owner, let raw = args["id"] as? String, let uuid = UUID(uuidString: raw),
                           let success = args["success"] as? Bool else { throw CLIError.usage }
-                    try queue.releaseReservation(uuid, owner: owner, success: success)
+                    // Unusable optional telemetry must never strand a slot.
+                    var report: ReservationPeak?
+                    if let bytes = args["peakBytes"] as? NSNumber, let samples = args["sampleCount"] as? NSNumber,
+                       CFGetTypeID(bytes) != CFBooleanGetTypeID(), CFGetTypeID(samples) != CFBooleanGetTypeID(),
+                       let peak = UInt64(bytes.stringValue), let count = Int(samples.stringValue) {
+                        report = ReservationPeak(bytes: peak, samples: count, source: .reported)
+                    }
+                    try waits.memory.release(uuid, owner: owner, success: success, report: report)
                     value = try object(queue.job(uuid))
                 default: throw CLIError.usage
                 }

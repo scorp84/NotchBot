@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Harness marks with no tile: Clawd for Claude, the ChatGPT blossom for Codex, the cube for Cursor.
+/// Use the installed app's artwork, with built-in marks for CLI-only setups.
 ///
 /// Each mark has its own motion while working (Clawd hops and blinks, the blossom turns,
 /// the cube holds still inside an orange energy aura). A light also sweeps across the mark
@@ -25,7 +25,8 @@ struct HarnessIcon: View {
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !ticking)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate + phase
             let glow = cursorGlow(t)
-            mark(t)
+            ApplicationIcon(bundleID: harness.bundleID, size: size) {
+                mark(t)
                 .overlay {
                     if moving {
                         Shimmer(t: t).mask(mark(t, solid: true))
@@ -34,6 +35,7 @@ struct HarnessIcon: View {
                 .shadow(color: Color(red: 1, green: 0.78, blue: 0.28).opacity(glow.hot), radius: glow.tight)
                 .shadow(color: Color(red: 1, green: 0.38, blue: 0.02).opacity(glow.bloom), radius: glow.wide)
                 .frame(width: markWidth, height: markSize)
+            }
                 .background {
                     if harness == .cursor, state == .working {
                         CursorEnergy(t: t, animate: moving)

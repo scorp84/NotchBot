@@ -15,7 +15,11 @@ public struct ResourceMetrics: Codable, Equatable {
     public var memoryPressure: String
     public var thermal: String
     public var memoryBytes: UInt64
+    /// Resident anonymous, wired and compressed memory, excluding purgeable pages.
+    /// This display value is separate from the scheduler's headroom estimate.
+    public var usedMemoryBytes: UInt64?
     public var reclaimableBytes: UInt64? = nil // free plus estimated file cache, not a guarantee
+    public var diskFreeBytes: UInt64?
     public var swapBytes: UInt64?
     public var measuredAt: Date
 
@@ -68,11 +72,15 @@ public struct ResourceMetrics: Codable, Equatable {
         var sample = Self(cpuLoad: load,
                      memoryPressure: pressureName, thermal: thermalName, memoryBytes: info.physicalMemory,
                      swapBytes: swapResult == 0 ? swap.xsu_used : nil, gpuLoad: gpuUtilization(), observedHeavy: observedWorkloads())
-        sample.reclaimableBytes = estimatedHeadroom()
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        if let space = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity, space >= 0 {
+            sample.diskFreeBytes = UInt64(space)
+        }
+        sample.readMemory()
         return sample
     }
 
-    private static func estimatedHeadroom() -> UInt64? {
+    private mutating func readMemory() {
         var vm = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: vm) / MemoryLayout<integer_t>.size)
         let host = mach_host_self()
@@ -82,10 +90,14 @@ public struct ResourceMetrics: Codable, Equatable {
                 host_statistics64(host, HOST_VM_INFO64, $0, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return nil }
+        guard result == KERN_SUCCESS else { return }
         // Speculative file pages can also be included in the free list.
         let free = vm.free_count - min(vm.free_count, vm.speculative_count)
-        return (UInt64(free) + UInt64(vm.external_page_count)) * UInt64(getpagesize())
+        let page = UInt64(getpagesize())
+        reclaimableBytes = (UInt64(free) + UInt64(vm.external_page_count)) * page
+        let anonymous = vm.internal_page_count - min(vm.internal_page_count, vm.purgeable_count)
+        usedMemoryBytes = min(memoryBytes, (UInt64(anonymous) + UInt64(vm.wire_count)
+            + UInt64(vm.compressor_page_count)) * page)
     }
 
     private static func cpuTicks() -> (UInt32, UInt32, UInt32, UInt32)? {

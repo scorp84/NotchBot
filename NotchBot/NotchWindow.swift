@@ -9,7 +9,10 @@ enum NotchMode {
         NotchShape(topCornerRadius: 6, bottomCornerRadius: self == .collapsed ? 14 : 22)
     }
 }
-enum NotchTab { case agents, resources }
+enum NotchTab {
+    case agents, resources
+    var width: CGFloat { self == .agents ? 494 : 600 }
+}
 
 /// The main notch window controller.
 ///
@@ -22,8 +25,7 @@ enum NotchTab { case agents, resources }
 /// Everything outside the visible shape lets clicks through to the apps below.
 ///
 /// Three sizes:
-/// - **Collapsed**: wings either side of the camera. Narrow when nothing is going on,
-///   wider while agents are busy.
+/// - **Collapsed**: activity and CPU wings either side of the camera.
 /// - **Peek**: a short drop-down banner when an agent finishes or needs you.
 /// - **Expanded**: the agent list or the resource queue, with a bounded scroll area.
 class NotchWindow: NSObject {
@@ -35,7 +37,6 @@ class NotchWindow: NSObject {
 
     private var panel: NotchPanel!
     private(set) var viewModel: NotchViewModel!
-    private let store: AgentStore
     private var placement = NotchPlacement.centered
     private var drag: DragArm = .idle
     private var cancellables = Set<AnyCancellable>()
@@ -50,30 +51,22 @@ class NotchWindow: NSObject {
 
     /// Presents the menu-bar menu at a screen point. Set by the app delegate.
     var onOpenSettings: ((NSPoint) -> Void)?
+    var onDashboard: ((DashboardTab, UUID?) -> Void)?
 
     static let morph = Animation.spring(response: 0.42, dampingFraction: 0.82)
 
     private let shadowPadding: CGFloat = 24
-    static let navigationHeight: CGFloat = 28
-    static let navigationGap: CGFloat = 8
-    private let expandedWidth: CGFloat = 440
+    static let footerHeight: CGFloat = 50
     private let peekWidth: CGFloat = 400
-    private let busyWings: CGFloat = 222
-    private let quietWings: CGFloat = 196
-    private let maxRows = 6
-    private var resourceHeight: CGFloat = 220
+    private var agentHeight: CGFloat = 306
+    private var resourceHeight: CGFloat = 358
     private var screenSize: CGSize = .zero
 
-    private var trayInsets: CGFloat {
-        viewModel.notchHeight + 8 + Self.navigationHeight + Self.navigationGap + 14
-    }
-
     private var trayLimit: CGFloat {
-        min(trayInsets + 406, screenSize.height - shadowPadding)
+        min(630, screenSize.height - shadowPadding)
     }
 
-    init(store: AgentStore) {
-        self.store = store
+    @MainActor init(store: AgentStore, resources: ResourceStore) {
         super.init()
 
         let screen = Self.notchScreen()
@@ -96,8 +89,16 @@ class NotchWindow: NSObject {
         let hostingView = NSHostingView(rootView: NotchContentView(
             viewModel: viewModel,
             store: store,
+            resources: resources,
             onSelect: { [weak self] in self?.select($0) },
-            onResourceHeight: { [weak self] in self?.updateResourceHeight($0) },
+            onHeight: { [weak self] height, tab in
+                // Finish the tab transition before applying the measured size.
+                DispatchQueue.main.async { self?.updateHeight(height, for: tab) }
+            },
+            onDashboard: { [weak self] tab, job in
+                self?.collapse()
+                self?.onDashboard?(tab, job)
+            },
             onOpenSettings: { [weak self] in self?.onOpenSettings?(NSEvent.mouseLocation) }
         ))
         hostingView.sizingOptions = []
@@ -105,19 +106,6 @@ class NotchWindow: NSObject {
         hostingView.autoresizingMask = [.width, .height]
         panel.contentView = hostingView
         panel.orderFrontRegardless()
-
-        // Grow / shrink as sessions, plan meters or connect buttons come and go.
-        Publishers.CombineLatest4(
-            store.$sessions
-                .map { s in (s.count, s.contains { $0.state != .idle }) }
-                .removeDuplicates { $0 == $1 },
-            store.$cursorConnected.removeDuplicates(),
-            store.$claudeConnected.removeDuplicates(),
-            store.$plans.map(\.count).removeDuplicates()
-        )
-        .receive(on: RunLoop.main)
-        .sink { [weak self] _ in self?.morph(to: self?.viewModel.mode ?? .collapsed) }
-        .store(in: &cancellables)
 
         store.onPeek = { [weak self] event in self?.peek(event) }
 
@@ -157,35 +145,40 @@ class NotchWindow: NSObject {
         return (width, screen.safeAreaInsets.top)
     }
 
-    private func expandedHeight(rows: Int, connectRow: Bool, planRows: Int) -> CGFloat {
-        let list: CGFloat = rows == 0 ? 56 : CGFloat(rows) * 40 + CGFloat(rows - 1) * 2
-        // Header-to-list gap is already the +6. Plan rows add their own block plus the gap under it.
-        let plans: CGFloat = planRows == 0 ? 0 : CGFloat(planRows) * 18 + CGFloat(planRows - 1) * 2 + 6
-        return trayInsets + 22 + 6 + plans + list + (connectRow ? 28 : 0)
+    private func updateHeight(_ height: CGFloat, for tab: NotchTab) {
+        guard height.isFinite, height > 0, viewModel.mode == .expanded, viewModel.tab == tab else { return }
+        let measured = ceil(height)
+        if tab == .agents {
+            guard measured != agentHeight else { return }
+            agentHeight = measured
+        } else {
+            guard measured != resourceHeight else { return }
+            resourceHeight = measured
+        }
+        morph(to: .expanded)
     }
 
-    private func updateResourceHeight(_ height: CGFloat) {
-        guard height > 0, viewModel.mode == .expanded, viewModel.tab == .resources else { return }
-        resourceHeight = ceil(height)
-        morph(to: .expanded)
+    // On a manually shifted tray the physical camera can overlap the header
+    // controls. Put that header below the camera until the bar is centered.
+    private func headerOffset(for width: CGFloat) -> CGFloat {
+        guard viewModel.notchWidth > 0 else { return 0 }
+        let edge = (width - viewModel.notchWidth) / 2
+        let offset = abs(placement.centerOffset)
+        return offset > edge - 136 && offset < width / 2 + viewModel.notchWidth / 2 ? viewModel.notchHeight : 0
     }
 
     /// The size of the visible black shape for a mode.
     private func size(for mode: NotchMode) -> CGSize {
         switch mode {
         case .collapsed:
-            let wings = store.isBusy || !store.sessions.isEmpty ? busyWings : quietWings
-            return CGSize(width: viewModel.notchWidth + wings, height: viewModel.notchHeight)
+            return CGSize(width: viewModel.notchWidth + 162, height: viewModel.notchHeight)
         case .peek:
             return CGSize(width: peekWidth, height: viewModel.notchHeight + 50)
         case .expanded:
-            let rows = min(store.sessions.count, maxRows)
-            let connect = !store.cursorConnected || !store.claudeConnected
-            let height = viewModel.tab == .resources
-                ? trayInsets + resourceHeight
-                : expandedHeight(rows: rows, connectRow: connect, planRows: store.plans.count)
-            return CGSize(width: min(expandedWidth, screenSize.width - 2 * NotchPlacement.edgeMargin),
-                          height: min(height, trayLimit))
+            let width = min(viewModel.tab.width, screenSize.width - 2 * NotchPlacement.edgeMargin)
+            let height = viewModel.tab == .resources ? resourceHeight : agentHeight
+            let chrome = max(42, viewModel.notchHeight) + Self.footerHeight + headerOffset(for: width)
+            return CGSize(width: width, height: min(height + chrome, trayLimit))
         }
     }
 
@@ -193,7 +186,7 @@ class NotchWindow: NSObject {
     /// x is the bar's horizontal placement. The visible shape stays centered in this rect.
     private func canvasFrame(on screen: NSScreen) -> NSRect {
         let sf = screen.frame
-        let w = max(expandedWidth, peekWidth, viewModel.notchWidth + busyWings) + shadowPadding * 2
+        let w = max(NotchTab.resources.width, peekWidth, viewModel.notchWidth + 162) + shadowPadding * 2
         let h = trayLimit + shadowPadding
         return NSRect(x: sf.midX - w / 2 + placement.centerOffset, y: sf.maxY - h, width: w, height: h)
     }
@@ -231,11 +224,13 @@ class NotchWindow: NSObject {
     }
 
     private func morph(to mode: NotchMode) {
+        reclamp(shapeWidth: size(for: mode).width)
         let target = size(for: mode)
-        guard viewModel.mode != mode || viewModel.shapeSize != target else { return }
-        reclamp(shapeWidth: target.width)
-        withAnimation(Self.morph) {
+        let inset = mode == .expanded ? headerOffset(for: target.width) : 0
+        guard viewModel.mode != mode || viewModel.shapeSize != target || viewModel.headerOffset != inset else { return }
+        withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : Self.morph) {
             viewModel.mode = mode
+            viewModel.headerOffset = inset
             viewModel.shapeSize = target
         }
     }
@@ -246,9 +241,9 @@ class NotchWindow: NSObject {
         let dims = Self.detectNotch(screen: screen)
         viewModel.notchWidth = dims.width
         viewModel.notchHeight = dims.height
-        let target = size(for: viewModel.mode)
-        reclamp(shapeWidth: target.width)
-        viewModel.shapeSize = target
+        reclamp(shapeWidth: size(for: viewModel.mode).width)
+        viewModel.headerOffset = viewModel.isExpanded ? headerOffset(for: viewModel.tab.width) : 0
+        viewModel.shapeSize = size(for: viewModel.mode)
     }
 
     // MARK: - Mouse
@@ -294,6 +289,8 @@ class NotchWindow: NSObject {
             guard case .idle = drag else { return }
             let point = NSEvent.mouseLocation
             guard grabBand.contains(point) else { return }
+            if viewModel.isExpanded && viewModel.headerOffset == 0,
+               abs(point.x - shapeRect.midX) > shapeRect.width / 2 - 150 { return }
             drag = .armed(startScreenX: point.x, startOffset: placement.centerOffset)
         case .leftMouseDragged:
             switch drag {
@@ -319,6 +316,7 @@ class NotchWindow: NSObject {
                 panel.setFrame(canvasFrame(on: screen), display: true, animate: false)
                 panel.ignoresMouseEvents = false
                 placement.save(to: .standard)
+                morph(to: viewModel.mode)
                 NSCursor.closedHand.pop()
                 drag = .idle
             case .armed:
@@ -391,13 +389,18 @@ class NotchWindow: NSObject {
         peekWork?.cancel()
         outsideSince = nil
         guard viewModel.mode != .expanded else { return }
-        if viewModel.mode == .peek || !store.waiting.isEmpty { viewModel.tab = .agents }
+        viewModel.tab = .agents
         viewModel.peek = nil
         morph(to: .expanded)
     }
 
     private func select(_ tab: NotchTab) {
-        viewModel.tab = tab
+        if viewModel.tab != tab {
+            // Moving from the wider queue back to Activity can put the cursor
+            // just outside the new tray. Allow time to move back into it.
+            outsideSince = Date().addingTimeInterval(0.65)
+            viewModel.tab = tab
+        }
         morph(to: .expanded)
     }
 
@@ -480,6 +483,7 @@ class NotchViewModel: ObservableObject {
     @Published var tab: NotchTab = .agents
     @Published var peek: PeekEvent?
     @Published var shapeSize: CGSize = .zero
+    @Published var headerOffset: CGFloat = 0
     @Published var notchWidth: CGFloat
     @Published var notchHeight: CGFloat
     let shadowPadding: CGFloat
