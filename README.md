@@ -17,8 +17,8 @@
 </p>
 
 <p align="center">
-  <strong>Notarized by Apple</strong> · Apple silicon · macOS 14+<br>
-  <a href="#install">Install</a> · <a href="#set-up-the-resource-queue">Setup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.2.0">v1.2.0</a> · <a href="LICENSE">Free &amp; open source</a>
+  <strong>Notarized by Apple</strong> · Apple&nbsp;silicon&nbsp;·&nbsp;macOS&nbsp;14+<br>
+  <a href="#install">Install</a> · <a href="#set-up-the-resource-queue">Setup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.2.0">v1.2.0</a> · <a href="LICENSE">Free&nbsp;&amp;&nbsp;open&nbsp;source</a>
 </p>
 
 ## What runs next?
