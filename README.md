@@ -11,14 +11,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/scorp84/NotchBot/releases/download/v1.2.0/NotchBot-1.2.0.dmg"><img src="docs/media/download.png" alt="Download NotchBot 1.2.0 for Mac" height="42"></a>
+  <a href="https://github.com/scorp84/NotchBot/releases/download/v1.3.0/NotchBot-1.3.0.dmg"><img src="docs/media/download.png" alt="Download NotchBot 1.3.0 for Mac" height="42"></a>
   &nbsp;
   <a href="https://www.buymeacoffee.com/floriankall"><img src="docs/media/coffee.png" alt="Buy Me a Coffee" height="42"></a>
 </p>
 
 <p align="center">
   <strong>Notarized by Apple</strong> · Apple&nbsp;silicon&nbsp;·&nbsp;macOS&nbsp;14+<br>
-  <a href="#install">Install</a> · <a href="#dashboard-tour">Dashboard</a> · <a href="#cleanup">Cleanup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.2.0">v1.2.0</a> · <a href="LICENSE">MIT</a>
+  <a href="#install">Install</a> · <a href="#dashboard-tour">Dashboard</a> · <a href="#cleanup">Cleanup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.3.0">v1.3.0</a> · <a href="LICENSE">MIT</a>
 </p>
 
 ## What runs next?
@@ -59,6 +59,8 @@ Press <kbd>⌘ F</kbd> to filter the current view. Click a tab name below for a 
 
 ## Cleanup
 
+Cleanup also shows memory used by running simulators, emulators and build services. After ten quiet minutes, the notch can suggest a device review. You decide whether to keep it running or confirm shutdown. [See the safety checks](docs/resource-manager.md#devices-and-build-services).
+
 Finished a feature and merged the branch? Its Git worktree can still take up gigabytes. Open **Cleanup** with <kbd>⌘ 4</kbd> to see where that space went. Scans are read-only.
 
 ![Cleanup showing six sample worktrees grouped by project. Two are eligible, two need review and two are protected.](docs/media/dashboard-cleanup.webp)
@@ -97,9 +99,9 @@ Local builds are ad-hoc signed. If macOS asks for confirmation, right-click the 
 </details>
 
 <details>
-<summary><strong>Upgrade to 1.2.0 and manage automatic updates</strong></summary>
+<summary><strong>Upgrade to 1.3.0 and manage automatic updates</strong></summary>
 
-On 1.1.1, choose **Check and Install Updates** in the gear menu or let the app update when the queue is idle. Earlier versions can upgrade via Homebrew or the DMG. To refresh existing integrations, open **Set Up Agent Queue…**, select your agents, choose **Apply Queue Settings** and restart those agents.
+On 1.1.1 or later, choose **Check and Install Updates** in the gear menu or let the app update when the queue is idle. Earlier versions can upgrade via Homebrew or the DMG. To refresh existing integrations, open **Set Up Agent Queue…**, select your agents, choose **Apply Queue Settings** and restart those agents.
 
 Automatic updates default to on for Apple silicon installations at `/Applications/NotchBot.app` or `~/Applications/NotchBot.app`. The app needs write access to its installation folder. Turn off **Automatic Updates** in the gear menu at any time.
 
@@ -109,7 +111,7 @@ NotchBot checks the DMG digest against GitHub, verifies the Developer ID of the 
 
 ## Set up the resource queue
 
-**Built-in integrations** cover Claude Code, Codex and Grok Build Desktop. In the 1.2.0 download, choose **Cursor** for Grok Build Desktop. The screenshots here show the updated name.
+**Built-in integrations** cover Claude Code, Codex and Grok Build Desktop.
 
 1. Choose **Connect Agents** on first launch, or open **Set Up Agent Queue…** from the gear menu.
 2. Select the agents that should share the queue. NotchBot backs up their settings before installing hooks, instructions, a skill and a local MCP server.
@@ -164,16 +166,16 @@ open dist/NotchBot.app --args --show    # open the tray
 open dist/NotchBot.app --args --dashboard
 open dist/NotchBot.app --args --peek    # play the finish banner
 bash scripts/make-dmg.sh                # pack dist/NotchBot.app into a disk image
-bash scripts/release-notarized.sh 1.2.0 # Developer ID signature, notarize, staple
+bash scripts/release-notarized.sh 1.3.0 # Developer ID signature, notarize, staple
 ```
 
 `release-notarized.sh` needs `NOTCHBOT_NOTARY_PROFILE`, a `notarytool` keychain profile for the Developer ID. Publishing the stapled image moves the Homebrew cask on `main` to that build.
 
 ```bash
-gh release create v1.2.0 \
-  dist/NotchBot-1.2.0.dmg \
-  dist/NotchBot-1.2.0.dmg.sha256 \
-  --title "NotchBot 1.2.0" \
+gh release create v1.3.0 \
+  dist/NotchBot-1.3.0.dmg \
+  dist/NotchBot-1.3.0.dmg.sha256 \
+  --title "NotchBot 1.3.0" \
   --generate-notes
 ```
 

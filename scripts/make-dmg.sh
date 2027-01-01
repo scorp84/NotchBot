@@ -12,7 +12,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-${NOTCHBOT_VERSION:-1.2.0}}"
+VERSION="${1:-${NOTCHBOT_VERSION:-1.3.0}}"
 APP="$ROOT/dist/NotchBot.app"
 OUT="$ROOT/dist/NotchBot-${VERSION}.dmg"
 BACKGROUND="$ROOT/scripts/dmg-background.png"

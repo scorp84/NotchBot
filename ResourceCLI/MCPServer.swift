@@ -28,7 +28,7 @@ func serveMCP(queue: ResourceQueue) {
                 let requested = params["protocolVersion"] as? String ?? "2024-11-05"
                 let supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
                 result = ["protocolVersion": supported.contains(requested) ? requested : "2025-06-18",
-                          "capabilities": ["tools": [:]], "serverInfo": ["name": "notchbot-resource", "version": "1.2.0"]]
+                          "capabilities": ["tools": [:]], "serverInfo": ["name": "notchbot-resource", "version": "1.3.0"]]
             case "ping": result = [:]
             case "tools/list":
                 result = ["tools": [
