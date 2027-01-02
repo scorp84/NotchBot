@@ -30,20 +30,10 @@ public final class JobSampler {
 
     public init() {}
 
-    /// The CLI owns exactly one group. It only needs the peak footprint,
-    /// so avoid GPU registry scans, application paths and UI process trees.
     public func sampleOwnedMemory(of job: ResourceJob) -> UInt64? {
         guard job.state == .running, !job.isReservation, job.owner.pid == getpid(),
-              job.owner.isAlive, let group = job.childGroup, group > 1 else { return nil }
-        let members = JobProcessReading.groupMembers(group, includeApps: false)
-        var total: UInt64 = 0
-        for member in members {
-            guard member.pid != group || member.parentPID == job.owner.pid,
-                  member.stillBelongs(to: group), let bytes = member.memoryBytes,
-                  bytes <= UInt64.max - total else { return nil }
-            total += bytes
-        }
-        return total > 0 ? total : nil
+              job.owner.isAlive, let group = job.childGroup else { return nil }
+        return ProcessTree.read(group: group, parent: job.owner.pid)?.bytes
     }
 
     /// Only for a dedicated process explicitly identified by a session monitor.
@@ -137,7 +127,7 @@ public final class JobSampler {
         return (Double(now - prior.sampledAt), prior)
     }
 
-    private func cpuFraction(current: UInt64?, previous: UInt64?, elapsed: Double) -> Double? {
+    func cpuFraction(current: UInt64?, previous: UInt64?, elapsed: Double) -> Double? {
         guard elapsed > 0, let current, let previous, current >= previous else { return nil }
         return min(1, Double(current - previous) * nanosecondsPerTick / (elapsed * processorCount))
     }

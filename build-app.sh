@@ -16,7 +16,7 @@ mkdir -p "$APP_DIR/Resources/Queue"
 cp scripts/install-resource-guards.py scripts/resource_guard.py skills/notchbot-resource/SKILL.md "$APP_DIR/Resources/Queue/"
 cp NotchBot/Info.plist "$APP_DIR/Info.plist"
 
-VERSION="${1:-${NOTCHBOT_VERSION:-1.3.1}}"
+VERSION="${1:-${NOTCHBOT_VERSION:-1.4.0}}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$APP_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "$APP_DIR/Info.plist"
 # GitHub's Xcode still crashes on this Icon Composer file. The checked-in

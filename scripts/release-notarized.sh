@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build a Developer ID disk image, submit it to Apple notarization, and staple the ticket.
-# Usage: NOTCHBOT_NOTARY_PROFILE=YourProfile bash scripts/release-notarized.sh 1.3.1
+# Usage: NOTCHBOT_NOTARY_PROFILE=YourProfile bash scripts/release-notarized.sh 1.4.0
 #
 # NOTCHBOT_NOTARY_PROFILE is a notarytool keychain profile for team 8QFBNKRSD7.
 # Store one with: xcrun notarytool store-credentials
@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-VERSION="${1:?version, for example 1.3.1}"
+VERSION="${1:?version, for example 1.4.0}"
 IDENTITY="${NOTCHBOT_SIGN_IDENTITY:-Developer ID Application: Florian Kall (8QFBNKRSD7)}"
 PROFILE="${NOTCHBOT_NOTARY_PROFILE:?Set NOTCHBOT_NOTARY_PROFILE to a notarytool keychain profile}"
 KEYCHAIN="${NOTCHBOT_NOTARY_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"

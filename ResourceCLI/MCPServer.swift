@@ -32,7 +32,7 @@ func serveMCP(queue: ResourceQueue) {
                 let requested = params["protocolVersion"] as? String ?? "2024-11-05"
                 let supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
                 result = ["protocolVersion": supported.contains(requested) ? requested : "2025-06-18",
-                          "capabilities": ["tools": [:]], "serverInfo": ["name": "notchbot-resource", "version": "1.3.1"]]
+                          "capabilities": ["tools": [:]], "serverInfo": ["name": "notchbot-resource", "version": "1.4.0"]]
             case "ping": result = [:]
             case "tools/list":
                 result = ["tools": [
@@ -46,6 +46,9 @@ func serveMCP(queue: ResourceQueue) {
                      "inputSchema": ["type": "object", "properties": [
                         "title": ["type": "string"], "agent": ["type": "string"], "project": ["type": "string"],
                         "tool": ["type": "string", "enum": ResourceJob.toolFamilies],
+                        "task": ["type": "string", "enum": ResourceJob.taskNames],
+                        "deviceKey": ["type": "string", "description": "Known, stable device lock ID. Omit for unknown or shared targets."],
+                        "buildKey": ["type": "string", "description": "Known, stable build root lock ID. Never send a path. Supply both keys only with independent locks."],
                         "class": ["type": "string", "enum": JobClass.allCases.map(\.rawValue)]],
                         "required": ["title", "class"]], "annotations": ["readOnlyHint": false, "destructiveHint": false]],
                     ["name": "poll_slot", "description": "Use waitSeconds=50 to wait locally without repeated model calls. On timeout repeat with the same id. Start only if granted. Respect priorityNotice. On stop, clean up and release.",
@@ -87,6 +90,12 @@ func serveMCP(queue: ResourceQueue) {
                               project != "Native tools" else { throw CLIError.usage }
                         job.workload = family
                     }
+                    for field in ["task", "deviceKey", "buildKey"] where args[field] != nil {
+                        guard args[field] is String else { throw CLIError.usage }
+                    }
+                    try JobProfile(tool: job.workload, task: args["task"] as? String,
+                                   deviceKey: args["deviceKey"] as? String,
+                                   buildKey: args["buildKey"] as? String).apply(to: &job)
                     let position = try queue.submit(job)
                     value = try object(ReservationStatus(job: job, granted: false, reason: "Call poll_slot with waitSeconds=50",
                                                          queuePosition: position))

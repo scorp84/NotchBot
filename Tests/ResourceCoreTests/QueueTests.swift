@@ -221,8 +221,8 @@ extension QueueTests {
         XCTAssertNil(granted.queuePosition)
         XCTAssertEqual(granted.priorityNotice, waiting.priorityNotice)
         XCTAssertThrowsError(try queue.move(test.id, to: 1))
-        XCTAssertNotNil(try queue.claim(render.id, owner: owner, metrics: calm))
+        XCTAssertNotNil(try queue.claim(render.id, owner: owner, metrics: recovered))
         try queue.releaseReservation(test.id, owner: owner, success: true)
-        XCTAssertNil(try queue.claim(render.id, owner: owner, metrics: calm))
+        XCTAssertNil(try queue.claim(render.id, owner: owner, metrics: recovered))
     }
 }

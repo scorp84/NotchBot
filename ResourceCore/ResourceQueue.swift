@@ -18,6 +18,9 @@ public enum QueueError: LocalizedError {
 public final class ResourceQueue {
     public let directory: URL
     private var stateURL: URL { directory.appendingPathComponent("queue.json") }
+    private var learningURL: URL { directory.appendingPathComponent("learning-v1.json") }
+    // Access only under queue.lock. Reuse an unchanged bounded archive across polls.
+    private var cachedLearning: (data: Data, value: LearningHistory)?
     private var lockURL: URL { directory.appendingPathComponent("queue.lock") }
 
     public init(directory: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -38,6 +41,22 @@ public final class ResourceQueue {
         return try body()
     }
 
+    private func loadLearning(into state: inout QueueState) {
+        guard FileManager.default.fileExists(atPath: learningURL.path) else { return }
+        do {
+            let data = try Data(contentsOf: learningURL)
+            if let cachedLearning, data == cachedLearning.data {
+                state.learning = cachedLearning.value
+            } else {
+                state.learning = try JSONDecoder().decode(LearningHistory.self, from: data)
+                cachedLearning = (data, state.learning)
+            }
+        } catch {
+            // Keep the original file for recovery. Never grant extra concurrency from unreadable data.
+            state.learningUnavailable = true
+        }
+    }
+
     private func readState() throws -> QueueState {
         guard FileManager.default.fileExists(atPath: stateURL.path) else { return QueueState() }
         return try JSONDecoder().decode(QueueState.self, from: Data(contentsOf: stateURL))
@@ -54,25 +73,50 @@ public final class ResourceQueue {
         }
     }
 
-    private func transaction<T>(_ body: (inout QueueState) throws -> T) throws -> T {
+    private func transaction<T>(predictions: Bool = false, _ body: (inout QueueState) throws -> T) throws -> T {
         try withLock {
             var state = try readState()
+            if predictions { loadLearning(into: &state) }
             let before = state
             reconcile(&state)
             let result = try body(&state)
+            guard state != before else { return result }
+            for i in state.jobs.indices where state.jobs[i].state.terminal && state.jobs[i].waitHistory != nil {
+                if let end = state.jobs[i].finishedAt { state.jobs[i].noteWait(nil, at: end) }
+            }
             let terminal = state.jobs.filter { $0.state.terminal }
+            let completed = terminal.count > before.jobs.filter { $0.state.terminal }.count
             if terminal.count > 100 {
                 let removed = Set(terminal.sorted { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
                     .prefix(terminal.count - 100).map(\.id))
                 state.jobs.removeAll { removed.contains($0.id) }
             }
-            if state != before {
-                let data = try JSONEncoder().encode(state)
-                try data.write(to: stateURL, options: .atomic)
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
+            try writeState(state)
+            // Commit the slot first. A failed cache write never strands a running job.
+            // A subsequent completion retries from the bounded visible history.
+            if completed || terminal.count > 100 {
+                if !predictions { loadLearning(into: &state) }
+                if !state.learningUnavailable {
+                    let old = state.learning
+                    state.learning.absorb(terminal)
+                    if state.learning != old {
+                        do {
+                            let data = try JSONEncoder().encode(state.learning)
+                            try data.write(to: learningURL, options: .atomic)
+                            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: learningURL.path)
+                            cachedLearning = (data, state.learning)
+                        } catch { cachedLearning = nil }
+                    }
+                }
             }
             return result
         }
+    }
+
+    private func writeState(_ state: QueueState) throws {
+        let data = try JSONEncoder().encode(state)
+        try data.write(to: stateURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
     }
 
     private func reconcile(_ state: inout QueueState) {
@@ -85,6 +129,7 @@ public final class ResourceQueue {
             if let group = state.jobs[i].childGroup, ProcessIdentity.groupAlive(group) { continue }
             // A short recovery window covers owner death during spawn.
             if let started = state.jobs[i].startedAt, Date().timeIntervalSince(started) < 10 { continue }
+            state.jobs[i].endReason = "Owner disconnected"
             state.jobs[i].state = .interrupted
             state.jobs[i].finishedAt = Date()
         }
@@ -97,7 +142,11 @@ public final class ResourceQueue {
 
     /// Device inventory needs the job list, without a second system scan.
     public func currentState() throws -> QueueState {
-        try withLock { try readState() }
+        try withLock {
+            var state = try readState()
+            loadLearning(into: &state)
+            return state
+        }
     }
 
     /// Cheap negative check for polling clients. Never grant from this read.
@@ -117,15 +166,22 @@ public final class ResourceQueue {
                 if job.kind == .build && line.first?.kind.peak == true &&
                     line.first(where: { $0.kind == .build })?.id == id { return nil }
             }
-            return .init(job: job, granted: false,
-                         reason: state.paused ? "Queue paused" : "Waiting for earlier job",
-                         queuePosition: index + 1)
+            let reason = state.paused ? "Queue paused" : "Waiting for earlier job"
+            var waiting = job
+            waiting.noteWait(reason, at: Date())
+            waiting.trial = nil
+            if waiting != job, let i = state.jobs.firstIndex(where: { $0.id == id }) {
+                var changed = state
+                changed.jobs[i] = waiting
+                try writeState(changed)
+            }
+            return .init(job: waiting, granted: false, reason: reason, queuePosition: index + 1)
         }
     }
 
     public func snapshot() throws -> QueueSnapshot {
         let metrics = ResourceMetrics.sample()
-        return try transaction {
+        return try transaction(predictions: true) {
             $0.recordPressure(metrics)
             return .init(queue: $0, metrics: metrics)
         }
@@ -179,10 +235,25 @@ public final class ResourceQueue {
             state.jobs[i].childGroup = group
         }
     }
-    public func finish(_ id: UUID, owner: ProcessIdentity, code: Int32, cancelled: Bool, peakBytes: UInt64? = nil) throws {
+    public func updateRun(_ id: UUID, owner: ProcessIdentity, peak: UInt64?, observation: RunObservation,
+                          suspended: Bool? = nil, pressure: ResourceMetrics? = nil, sampledAt: Date? = nil) throws {
+        try transaction { state in
+            guard let i = state.jobs.firstIndex(where: { $0.id == id }),
+                  state.jobs[i].owner == owner, state.jobs[i].state == .running else { throw QueueError.invalidState }
+            if let pressure { state.recordPressure(pressure) }
+            if let suspended { state.jobs[i].suspended = suspended }
+            if let sampledAt { state.jobs[i].lastReading = sampledAt }
+            if let peak { state.jobs[i].livePeakBytes = max(peak, state.jobs[i].livePeakBytes ?? 0) }
+            state.jobs[i].mergeObservation(observation)
+        }
+    }
+
+    public func finish(_ id: UUID, owner: ProcessIdentity, code: Int32, cancelled: Bool,
+                       peakBytes: UInt64? = nil, observation: RunObservation? = nil) throws {
         try transaction { state in
             guard let i = state.jobs.firstIndex(where: { $0.id == id }),
                   state.jobs[i].owner == owner, !state.jobs[i].state.terminal else { return }
+            state.jobs[i].mergeObservation(observation)
             state.jobs[i].peakBytes = peakBytes
             state.jobs[i].exitCode = code
             state.jobs[i].state = cancelled ? .cancelled : (code == 0 ? .completed : .failed)
@@ -190,12 +261,13 @@ public final class ResourceQueue {
         }
     }
     public func setPaused(_ value: Bool) throws { try transaction { $0.paused = value } }
-    public func cancel(_ id: UUID, expectedState: JobState? = nil) throws {
+    public func cancel(_ id: UUID, expectedState: JobState? = nil, timedOut: Bool = false) throws {
         try transaction { state in
             guard let i = state.jobs.firstIndex(where: { $0.id == id }) else { throw QueueError.missing }
             if let expectedState, state.jobs[i].state != expectedState { throw QueueError.invalidState }
             guard !state.jobs[i].state.terminal else { return }
             state.jobs[i].cancelRequested = true
+            state.jobs[i].endReason = timedOut ? "Wait timeout" : "Cancelled"
             if state.jobs[i].state == .waiting {
                 state.jobs[i].state = .cancelled
                 state.jobs[i].finishedAt = Date()
@@ -225,18 +297,34 @@ public final class ResourceQueue {
     /// The status and grant come from one locked transaction for both CLI and MCP.
     private func admit(_ id: UUID, owner: ProcessIdentity, metrics: ResourceMetrics,
                        reservation: Bool) throws -> ReservationStatus {
-        try transaction { state in
+        try transaction(predictions: true) { state in
             guard let i = state.jobs.firstIndex(where: { $0.id == id }),
                   state.jobs[i].owner == owner, state.jobs[i].isReservation == reservation,
                   reservation || state.jobs[i].state == .waiting else { throw QueueError.invalidState }
             state.recordPressure(metrics)
             if state.jobs[i].state == .waiting {
-                if let reason = state.blockReason(for: id, metrics: metrics) {
+                let reason = state.blockReason(for: id, metrics: metrics)
+                state.noteDecision(index: i, reason: reason, metrics: metrics)
+                if let reason {
                     return .init(job: state.jobs[i], granted: false, reason: reason,
                                  queuePosition: state.waiting.firstIndex { $0.id == id }.map { $0 + 1 })
                 }
-                let estimate = state.budget(for: state.jobs[i])
+                let estimate = state.budget(for: state.jobs[i], at: metrics.measuredAt)
+                if let head = state.jobs.firstIndex(where: { $0.state == .waiting }), head != i,
+                   !state.running.contains(where: { $0.kind.peak }) {
+                    state.jobs[head].usedShortBuild = true
+                }
+                if let peer = state.jobs[i].shadowSource {
+                    let clean = state.jobs.first(where: { $0.id == peer }).flatMap(LearningRun.init)
+                    if clean?.trusted != true || clean?.parallel == true { state.jobs[i].shadowPeer = nil }
+                    state.jobs[i].shadowSource = nil
+                }
+                state.jobs[i].forecast = estimate
                 state.jobs[i].admittedGiB = estimate.gib
+                for other in state.jobs.indices where state.jobs[other].state == .running {
+                    state.jobs[other].overlapped = true
+                    state.jobs[i].overlapped = true
+                }
                 state.jobs[i].state = .running
                 state.jobs[i].startedAt = Date()
             }
@@ -247,12 +335,13 @@ public final class ResourceQueue {
     }
 
     public func releaseReservation(_ id: UUID, owner: ProcessIdentity, success: Bool,
-                                   measurement: ReservationPeak? = nil) throws {
+                                   measurement: ReservationPeak? = nil, observation: RunObservation? = nil) throws {
         try transaction { state in
             guard let i = state.jobs.firstIndex(where: { $0.id == id }),
                   state.jobs[i].owner == owner, state.jobs[i].isReservation else { throw QueueError.invalidState }
             guard !state.jobs[i].state.terminal else { return }
             let job = state.jobs[i]
+            state.jobs[i].mergeObservation(observation)
             if job.state == .running, success, !job.cancelRequested, job.hasProfile,
                let measurement, let start = job.startedAt, Date().timeIntervalSince(start) >= 2 {
                 state.jobs[i].peakBytes = measurement.bytes
@@ -270,6 +359,7 @@ public final class ResourceQueue {
             guard let i = state.jobs.firstIndex(where: { $0.id == id }),
                   state.jobs[i].isReservation, state.jobs[i].state == .running,
                   !state.jobs[i].owner.isAlive else { throw QueueError.invalidState }
+            state.jobs[i].endReason = "Owner disconnected"
             state.jobs[i].state = .interrupted
             state.jobs[i].finishedAt = Date()
         }

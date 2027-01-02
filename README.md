@@ -11,14 +11,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/scorp84/NotchBot/releases/download/v1.3.1/NotchBot-1.3.1.dmg"><img src="docs/media/download.png" alt="Download NotchBot 1.3.1 for Mac" height="42"></a>
+  <a href="https://github.com/scorp84/NotchBot/releases/download/v1.4.0/NotchBot-1.4.0.dmg"><img src="docs/media/download.png" alt="Download NotchBot 1.4.0 for Mac" height="42"></a>
   &nbsp;
   <a href="https://www.buymeacoffee.com/floriankall"><img src="docs/media/coffee.png" alt="Buy Me a Coffee" height="42"></a>
 </p>
 
 <p align="center">
   <strong>Notarized by Apple</strong> · Apple&nbsp;silicon&nbsp;·&nbsp;macOS&nbsp;14+<br>
-  <a href="#install">Install</a> · <a href="#dashboard-tour">Dashboard</a> · <a href="#cleanup">Cleanup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.3.1">v1.3.1</a> · <a href="LICENSE">MIT</a>
+  <a href="#install">Install</a> · <a href="#dashboard-tour">Dashboard</a> · <a href="#cleanup">Cleanup</a> · <a href="https://github.com/scorp84/NotchBot/releases/tag/v1.4.0">v1.4.0</a> · <a href="LICENSE">MIT</a>
 </p>
 
 ## What runs next?
@@ -31,9 +31,9 @@ Codex is running iOS tests when Grok Build requests a Blender render. Claude Cod
   <img src="docs/media/notchbot-queue.webp" width="780" alt="Example queue in the notch after reordering. Android release tests are first in line, ahead of the Blender render. The iOS simulator is still running.">
 </p>
 
-**Leave it on Automatic.** NotchBot checks CPU, GPU, memory pressure and temperature. Two builds can overlap when there’s room. Renders, simulator runs and emulator tests take turns. Edits, Git, lint and small tests keep moving outside the queue.
+**Leave it on Automatic.** NotchBot checks CPU, GPU, memory pressure and temperature. Two builds can overlap when there’s room. Device tests start out sequentially. With independent device and build locks, clean measurements and a successful sequential trial, two tests can share the Mac. Renders remain exclusive with device tests. Edits, Git, lint and small tests keep moving outside the queue.
 
-**RAM estimates adapt.** After three successful measured runs for the same project, job class and tool, NotchBot uses recent memory peaks to estimate RAM for the next run. Connected agents share those estimates across the CLI and compatible MCP tools. [How scheduling works](docs/resource-manager.md#learning-and-warnings)
+**Learn from each run.** NotchBot keeps bounded local profiles for project, job class, tool and task. A large RAM peak raises the next budget immediately. Lower estimates need three well-covered runs. Predictions include CPU, GPU when the driver exposes it, and duration. Usage compares the original budget with the measured peak and shows median and P90 wait times. [How scheduling works](docs/resource-manager.md#learning-and-warnings)
 
 **Step away from the terminal.** The closed notch shows a live activity count, CPU use and memory pressure. An approval request takes priority. Click a finish banner to jump back to the app or terminal.
 
@@ -99,7 +99,7 @@ Local builds are ad-hoc signed. If macOS asks for confirmation, right-click the 
 </details>
 
 <details>
-<summary><strong>Upgrade to 1.3.1 and manage automatic updates</strong></summary>
+<summary><strong>Upgrade to 1.4.0 and manage automatic updates</strong></summary>
 
 On 1.1.1 or later, choose **Check and Install Updates** in the gear menu or let the app update when the queue is idle. Earlier versions can upgrade via Homebrew or the DMG. To refresh existing integrations, open **Set Up Agent Queue…**, select your agents, choose **Apply Queue Settings** and restart those agents.
 
@@ -166,16 +166,16 @@ open dist/NotchBot.app --args --show    # open the tray
 open dist/NotchBot.app --args --dashboard
 open dist/NotchBot.app --args --peek    # play the finish banner
 bash scripts/make-dmg.sh                # pack dist/NotchBot.app into a disk image
-bash scripts/release-notarized.sh 1.3.1 # Developer ID signature, notarize, staple
+bash scripts/release-notarized.sh 1.4.0 # Developer ID signature, notarize, staple
 ```
 
 `release-notarized.sh` needs `NOTCHBOT_NOTARY_PROFILE`, a `notarytool` keychain profile for the Developer ID. Publishing the stapled image moves the Homebrew cask on `main` to that build.
 
 ```bash
-gh release create v1.3.1 \
-  dist/NotchBot-1.3.1.dmg \
-  dist/NotchBot-1.3.1.dmg.sha256 \
-  --title "NotchBot 1.3.1" \
+gh release create v1.4.0 \
+  dist/NotchBot-1.4.0.dmg \
+  dist/NotchBot-1.4.0.dmg.sha256 \
+  --title "NotchBot 1.4.0" \
   --generate-notes
 ```
 

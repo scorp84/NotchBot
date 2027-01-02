@@ -92,6 +92,9 @@ struct ResourceManagerView: View {
     }
 
     @ViewBuilder private func warnings(_ snapshot: QueueSnapshot) -> some View {
+        if snapshot.queue.learningUnavailable {
+            warning("Cannot read learning history. Jobs will run one at a time.")
+        }
         let unmanaged = snapshot.queue.unmanagedWorkloads(metrics: snapshot.metrics)
         if !unmanaged.isEmpty {
             let names = Set(unmanaged.map(\.name)).sorted().joined(separator: ", ")

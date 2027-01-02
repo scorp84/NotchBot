@@ -53,7 +53,12 @@ with tempfile.TemporaryDirectory(prefix="notchbot-priority-") as directory:
         time.sleep(1.5)
         assert not marker.exists() and state()["jobs"][1]["state"] == "waiting"
         call("release_slot", id=job_id, success=True)
-        _, output = render.communicate(timeout=25)
+        # A healthy render may wait 30 s for the solo headroom rule. Allow
+        # the wrapper's 45 s deadline to report its last reason before timing out.
+        try:
+            _, output = render.communicate(timeout=50)
+        except subprocess.TimeoutExpired as exc:
+            raise AssertionError(f"Priority test stalled. Last notices: {exc.stderr!r}") from exc
         assert render.returncode == 0 and marker.exists(), output
         assert "Manual priority change: #1 → #2" in output, output
         print("CLI:", output.strip())

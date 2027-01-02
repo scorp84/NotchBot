@@ -32,6 +32,7 @@ struct RunOptions {
     var title: String?
     var waitSeconds: TimeInterval = 3600
     var command: [String] = []
+    var profile = JobProfile()
 
     init(_ args: [String]) throws {
         var i = 0
@@ -46,6 +47,10 @@ struct RunOptions {
             case "--agent": agent = value
             case "--project": project = value
             case "--title": title = value
+            case "--tool": profile.tool = value
+            case "--task": profile.task = value
+            case "--device-key": profile.deviceKey = value
+            case "--build-key": profile.buildKey = value
             case "--wait-timeout":
                 guard let seconds = Double(value), seconds.isFinite, seconds > 0 else { throw CLIError.usage }
                 waitSeconds = seconds
@@ -67,7 +72,7 @@ enum CLIError: LocalizedError {
     }
 }
 
-/// Starts a job as a new process group; retains terminal streams, working directory,
+/// Starts a job as a new process group; retains pipes, stdout, stderr, working directory,
 /// and environment. The scheduler does not execute shell strings on the user's behalf.
 func spawnCommand(_ command: [String]) throws -> Int32 {
     var attr: posix_spawnattr_t?
@@ -88,10 +93,20 @@ func spawnCommand(_ command: [String]) throws -> Int32 {
     guard rc == 0 else { throw CLIError.spawn(rc) }
     var argv: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) } + [nil]
     defer { for ptr in argv { free(ptr) } }
+    // Commands are noninteractive. A background group reading a controlling TTY
+    // receives SIGTTIN and can hold a slot forever. Preserve redirected stdin.
+    var actions: posix_spawn_file_actions_t?
+    rc = posix_spawn_file_actions_init(&actions)
+    guard rc == 0 else { throw CLIError.spawn(rc) }
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    if isatty(STDIN_FILENO) == 1 {
+        rc = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        guard rc == 0 else { throw CLIError.spawn(rc) }
+    }
     var pid: pid_t = 0
     rc = command[0].withCString { executable in
         argv.withUnsafeMutableBufferPointer { buf in
-            posix_spawnp(&pid, executable, nil, &attr, buf.baseAddress!, environ)
+            posix_spawnp(&pid, executable, &actions, &attr, buf.baseAddress!, environ)
         }
     }
     guard rc == 0 else { throw CLIError.spawn(rc) }
@@ -103,9 +118,7 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
     var job = ResourceJob(title: options.title ?? URL(fileURLWithPath: options.command[0]).lastPathComponent,
                           agent: options.agent, project: options.project, kind: options.kind, owner: owner)
     job.applicationBundleID = JobApplication.bundleIdentifier(forExecutable: options.command[0])
-    let executable = URL(fileURLWithPath: options.command[0]).lastPathComponent.lowercased()
-    job.workload = ResourceJob.toolFamilies.contains(executable)
-        ? executable : "other"
+    try options.profile.apply(to: &job, command: options.command)
     let cancel = Cancellation()
     let initialPosition = try queue.submit(job)
     stderr("[NotchBot] Queued \(job.id.uuidString) at #\(initialPosition)")
@@ -116,8 +129,8 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
     do {
         while true {
             if cancel.isRequested || Date() >= deadline {
-                try queue.cancel(job.id)
-                stderr("[NotchBot] Cancelled while waiting")
+                try queue.cancel(job.id, timedOut: !cancel.isRequested)
+                stderr(cancel.isRequested ? "[NotchBot] Cancelled while waiting" : "[NotchBot] Wait timeout")
                 return cancel.isRequested ? 130 : 124
             }
             do {
@@ -154,9 +167,8 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
         child = pid
         try queue.attachChild(job.id, owner: owner, group: pid)
         job.childGroup = pid
-        let sampler = JobSampler()
-        var samples = 0
-        var peak: UInt64 = 0
+        let monitor = RunMonitor()
+        var stopped = false
         var nextSample = Date.distantPast
         var code: Int32?
         var cancelled = false
@@ -164,27 +176,32 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
         while true {
             if code == nil {
                 var status: Int32 = 0
-                let result = waitpid(pid, &status, WNOHANG)
+                let result = waitpid(pid, &status, WNOHANG | WUNTRACED | WCONTINUED)
                 if result == pid {
                     let signal = status & 0x7f
-                    code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
+                    if signal == 0x7f {
+                        // Darwin WIFSTOPPED / WIFCONTINUED. Neither means the group exited.
+                        stopped = (status >> 8) != SIGCONT
+                        stderr(stopped ? "[NotchBot] Suspended · slot retained" : "[NotchBot] Continued")
+                        try? queue.updateRun(job.id, owner: owner, peak: monitor.peak,
+                                             observation: monitor.observation, suspended: stopped)
+                    } else {
+                        code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
+                    }
                 } else if result < 0 && errno != EINTR { code = 1 }
             }
             // Child process groups may contain still-active worker processes.
             if code != nil && !ProcessIdentity.groupAlive(pid) { break }
             if !cancelled && Date() >= nextSample {
                 nextSample = Date().addingTimeInterval(1)
-                let reading = autoreleasepool { sampler.sampleOwnedMemory(of: job) }
-                if let bytes = reading, bytes > 0 {
-                    samples += 1
-                    peak = max(peak, bytes)
-                }
+                autoreleasepool { try? monitor.sampleCommand(job, queue: queue) }
             }
             if try cancel.isRequested || autoreleasepool(invoking: { try queue.job(job.id).cancelRequested }) {
                 cancelled = true
                 if terminatingAt == nil {
                     terminatingAt = Date()
                     _ = kill(-pid, SIGTERM)
+                    if stopped || monitor.suspended { _ = kill(-pid, SIGCONT) }
                 } else if Date().timeIntervalSince(terminatingAt!) > 10 {
                     _ = kill(-pid, SIGKILL)
                 }
@@ -193,7 +210,7 @@ func runJob(_ options: RunOptions, queue: ResourceQueue) throws -> Int32 {
         }
         child = nil
         let result = cancelled ? 130 : (code ?? 1)
-        try queue.finish(job.id, owner: owner, code: result, cancelled: cancelled, peakBytes: samples >= 3 ? peak : nil)
+        try queue.finish(job.id, owner: owner, code: result, cancelled: cancelled, peakBytes: monitor.measuredPeak, observation: monitor.observation)
         stderr("[NotchBot] Finished \(job.id.uuidString), exit \(result)")
         return result
     } catch {

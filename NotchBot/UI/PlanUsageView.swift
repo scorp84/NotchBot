@@ -21,13 +21,18 @@ struct PlanUsageView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let queue = resources.snapshot?.queue {
-                    let measured = queue.jobs.reversed().filter {
-                        $0.state == .completed && $0.peakBytes != nil &&
-                        (searchText.isEmpty || $0.project.localizedStandardContains(searchText))
+                    let recent = queue.jobs.filter {
+                        $0.state.terminal && (searchText.isEmpty || $0.project.localizedStandardContains(searchText))
+                    }.sorted { ($0.finishedAt ?? .distantPast) > ($1.finishedAt ?? .distantPast) }
+                    if !recent.isEmpty {
+                        Text("Queue performance").font(.title2.bold()).padding(.top, 22)
+                        QueuePerformanceView(jobs: recent)
+                            .padding(.vertical, 10)
                     }
+                    let measured = recent.filter { $0.peakBytes != nil && $0.state == .completed }
                     if !measured.isEmpty {
-                        Text("Memory budgets").font(.title2.bold()).padding(.top, 22)
-                        Text("Peak RAM against the current estimate · learning starts after three measurements")
+                        Text("Memory budgets").font(.title2.bold()).padding(.top, 14)
+                        Text("Measured peak vs. the budget at launch · latest forecast on the right")
                             .foregroundStyle(.secondary).padding(.vertical, 8)
                         VStack(spacing: 12) {
                             ForEach(measured.prefix(8)) { job in
@@ -87,33 +92,6 @@ struct PlanUsageView: View {
         }
     }
 
-}
-
-private struct BudgetMeter: View {
-    let job: ResourceJob
-    let budget: RAMBudget
-
-    var body: some View {
-        let bytes = job.peakBytes ?? 0
-        let ratio = Double(bytes) / (Double(max(1, budget.gib)) * 1_073_741_824)
-        let tint = LoadLevel.usage(ratio).tint
-        let description = job.project + " · " + job.kind.rawValue + " · " + (job.workload ?? "other")
-            + (job.peakSource.map { " · MCP " + $0.rawValue } ?? "")
-        HStack(spacing: 14) {
-            Text(description).lineLimit(1).truncationMode(.middle).frame(width: 195, alignment: .leading).help(description)
-            GeometryReader { proxy in
-                Capsule().fill(.white.opacity(0.09)).overlay(alignment: .leading) {
-                    Capsule().fill(tint.opacity(0.80)).frame(width: proxy.size.width * min(1, ratio))
-                }
-            }.frame(height: 5)
-            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .memory) + " peak")
-                .monospacedDigit().foregroundStyle(.primary).frame(width: 108, alignment: .trailing)
-            Text(budget.label).foregroundStyle(ActivityPalette.secondary).frame(width: 174, alignment: .trailing)
-        }
-        .animateLoad(tint)
-        .help(ratio.formatted(.percent.precision(.fractionLength(0))) + " of the current RAM estimate")
-        .accessibilityElement(children: .combine)
-    }
 }
 
 struct PlanMeter: View {

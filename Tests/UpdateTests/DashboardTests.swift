@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import ResourceCore
 @testable import NotchBot
@@ -75,5 +76,35 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(route.tab, .usage)
         XCTAssertEqual(NotchTab.agents.width, 494)
         XCTAssertEqual(NotchTab.resources.width, 600)
+    }
+}
+
+extension DashboardTests {
+    @MainActor
+    func testLearningRowsAtMinimumWindowWidth() throws {
+        let owner = try XCTUnwrap(ProcessIdentity.identify(getpid()))
+        var j = ResourceJob(title: "Compile", agent: "Codex", project: "Example", kind: .build, owner: owner)
+        j.startedAt = j.submittedAt.addingTimeInterval(17)
+        j.finishedAt = j.submittedAt.addingTimeInterval(67)
+        j.workload = "swift"
+        j.task = "test"
+        j.state = .completed
+        j.peakBytes = 9 << 30
+        j.admittedGiB = 8
+        j.forecast = QueueState().budget(for: j)
+        var s = QueueState()
+        s.jobs = [j]
+        let view = VStack(alignment: .leading, spacing: 16) {
+            QueuePerformanceView(jobs: s.jobs)
+            BudgetMeter(job: j, budget: s.budget(for: j))
+        }
+        .font(.system(size: 13)).padding(16).frame(width: 650).background(Color.black).environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: view)
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width, 650)
+        XCTAssertGreaterThan(image.height, 100)
+        if let file = ProcessInfo.processInfo.environment["NOTCHBOT_TEST_USAGE_PNG"] {
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+        }
     }
 }

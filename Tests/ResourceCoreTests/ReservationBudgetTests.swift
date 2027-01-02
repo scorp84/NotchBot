@@ -18,6 +18,11 @@ final class ReservationBudgetTests: XCTestCase {
             past.state = .completed
             past.peakBytes = peak << 30
             past.peakSource = source
+            if source != .reported {
+                var observation = RunObservation()
+                observation.samples = 5
+                past.observation = observation
+            }
             return past
         }
     }
@@ -33,7 +38,7 @@ final class ReservationBudgetTests: XCTestCase {
         }
         state.jobs += history(job, [32], nil)
         XCTAssertEqual(state.budget(for: job).runs, 2)
-        XCTAssertEqual(state.budget(for: job).gib, 8)
+        XCTAssertEqual(state.budget(for: job).gib, 15)
         state.jobs += history(job, [8], .observed)
         XCTAssertEqual(state.budget(for: job).gib, 15)
         var other = job

@@ -16,8 +16,8 @@ final class AdaptiveBudgetTests: XCTestCase {
         XCTAssertNil(queue.blockReason(for: job.id, metrics: metrics))
         var previous = job
         previous.state = .completed
-        for peak in [4, 12, 8] {
-            XCTAssertEqual(queue.budget(for: job).gib, 8)
+        for (peak, expected) in [(4, 8), (12, 8), (8, 15)] {
+            XCTAssertEqual(queue.budget(for: job).gib, expected)
             previous.id = UUID()
             previous.peakBytes = UInt64(peak) << 30
             queue.jobs.append(previous)

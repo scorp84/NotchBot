@@ -7,11 +7,17 @@ struct JobProcessReading {
     let name: String
     let cpuTicks: UInt64?
     let memoryBytes: UInt64?
+    let suspended: Bool
     let applicationURL: URL?
 
     var pid: Int32 { identity.pid }
 
     static func groupMembers(_ group: Int32, includeApps: Bool = true) -> [Self] {
+        var complete = true
+        return groupMembers(group, includeApps: includeApps, complete: &complete)
+    }
+
+    static func groupMembers(_ group: Int32, includeApps: Bool, complete: inout Bool) -> [Self] {
         guard group > 1 else { return [] }
         let pidSize = MemoryLayout<pid_t>.stride
         var pids = [pid_t](repeating: 0, count: 32)
@@ -21,8 +27,10 @@ struct JobProcessReading {
             }
             guard bytes > 0 else { return [] }
             let count = Int(bytes) / pidSize
-            if count < pids.count {
-                return pids.prefix(count).compactMap { read(pid: $0, group: group, includeApp: includeApps) }
+            if count < pids.count || pids.count >= 4096 {
+                let found = pids.prefix(count).compactMap { read(pid: $0, group: group, includeApp: includeApps) }
+                if found.count != count || count >= pids.count { complete = false }
+                return found
             }
             pids += [pid_t](repeating: 0, count: pids.count)
         }
@@ -62,7 +70,7 @@ struct JobProcessReading {
 
         return Self(identity: identity(of: info), parentPID: Int32(info.pbi_ppid),
                     name: name.isEmpty ? "PID \(pid)" : name, cpuTicks: cpuTicks, memoryBytes: memoryBytes,
-                    applicationURL: includeApp ? JobApplication.url(forPID: pid) : nil)
+                    suspended: info.pbi_status == SSTOP, applicationURL: includeApp ? JobApplication.url(forPID: pid) : nil)
     }
 
     static func bsdInfo(pid: Int32, group: Int32?) -> proc_bsdinfo? {

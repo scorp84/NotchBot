@@ -41,14 +41,15 @@ final class MCPMemory {
     private func sample() {
         guard let running = try? queue.runningJobs() else { return }
         for id in Array(trackers.keys) {
-            trackers[id]?.sample(running: running)
+            trackers[id]?.sample(running: running, queue: queue)
         }
     }
 
     func release(_ id: UUID, owner: ProcessIdentity, success: Bool, report: ReservationPeak? = nil) throws {
         try worker.sync {
             try queue.releaseReservation(id, owner: owner, success: success,
-                                         measurement: trackers[id]?.measurement ?? report)
+                                         measurement: trackers[id]?.measurement ?? report,
+                                         observation: trackers[id]?.observation)
             trackers[id] = nil
             if trackers.isEmpty { timer?.cancel(); timer = nil }
         }

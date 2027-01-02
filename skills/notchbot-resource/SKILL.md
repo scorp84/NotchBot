@@ -32,13 +32,25 @@ status. Use a shell session/timeout long enough to finish; report the
 job UUID and wait reason if deferred. Do not retry directly or bypass the queue.
 Do not start a second copy if a wait is still active.
 
+### Profile and lock hints
+
+When the installed helper advertises these flags in `help`, use `--tool` for
+a known underlying wrapper tool and `--task` for a known task (build, test,
+archive, verify, capture, render, install, export or benchmark). For a device
+job with known, independently locked targets, supply both `--device-key` and
+`--build-key`. Use existing stable lock IDs consistently across agents,
+never paths, job-specific IDs or guesses. Keep the actual locks in the command.
+If unsure, omit the fields. The queue stays conservative. Commands are
+noninteractive. Pipe input explicitly when needed.
+
 ## Native MCP tools (for example XcodeBuildMCP)
 
 Use the local `notchbot-resource` MCP:
 1. `request_slot` with class, title, agent and project. Save UUID. When the
    server advertises `tool`, include the known executable family (e.g.
    `xcodebuild` for an Xcode build) and use the exact project folder name for
-   `project`. Omit unknown tool names. Do not send arguments or paths.
+   `project`. Omit unknown tool names. Do not send arguments or paths. If advertised, use
+   `task`, `deviceKey` and `buildKey` following the same rules as the CLI.
 2. Call `poll_slot` once with `id` and `waitSeconds: 50` (shorter only for a
    shorter client timeout). The local server waits. Do not query status or
    run a model loop while it waits. On `timeout: true`, repeat with the same

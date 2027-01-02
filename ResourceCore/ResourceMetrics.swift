@@ -22,6 +22,12 @@ public struct ResourceMetrics: Codable, Equatable {
     public var diskFreeBytes: UInt64?
     public var swapBytes: UInt64?
     public var measuredAt: Date
+    var measuredUptime: UInt64?
+    var stale: Bool {
+        guard let stamp = measuredUptime else { return false }
+        let now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+        return now < stamp || now - stamp > 3_000_000_000 || abs(measuredAt.timeIntervalSinceNow) > 3
+    }
 
     public init(cpuLoad: Double, memoryPressure: String, thermal: String,
                 memoryBytes: UInt64, swapBytes: UInt64? = nil, gpuLoad: Double? = nil, observedHeavy: [ObservedWorkload] = [], measuredAt: Date = Date()) {
@@ -42,7 +48,22 @@ public struct ResourceMetrics: Codable, Equatable {
         let second = cpuTicks()
         let load = cpuFraction(first, second) ?? 1
 
+        var sample = safetySample()
+        sample.cpuLoad = load
+        sample.observedHeavy = observedWorkloads()
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        if let space = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity, space >= 0 {
+            sample.diskFreeBytes = UInt64(space)
+        }
+        sample.readMemory()
+        return sample
+    }
+
+    /// No sleeps or system process enumeration in a running job's sampling loop.
+    static func safetySample() -> Self {
         let info = ProcessInfo.processInfo
+        let now = Date()
+        let stamp = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         var pressure: Int32 = 0
         var size = MemoryLayout.size(ofValue: pressure)
         let pressureResult = sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &size, nil, 0)
@@ -64,14 +85,10 @@ public struct ResourceMetrics: Codable, Equatable {
         var swap = xsw_usage()
         var swapSize = MemoryLayout.size(ofValue: swap)
         let swapResult = sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0)
-        var sample = Self(cpuLoad: load,
-                     memoryPressure: pressureName, thermal: thermalName, memoryBytes: info.physicalMemory,
-                     swapBytes: swapResult == 0 ? swap.xsu_used : nil, gpuLoad: gpuUtilization(), observedHeavy: observedWorkloads())
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        if let space = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity, space >= 0 {
-            sample.diskFreeBytes = UInt64(space)
-        }
-        sample.readMemory()
+        var sample = Self(cpuLoad: 1, memoryPressure: pressureName, thermal: thermalName,
+                          memoryBytes: info.physicalMemory, swapBytes: swapResult == 0 ? swap.xsu_used : nil,
+                          gpuLoad: gpuUtilization(), measuredAt: now)
+        sample.measuredUptime = stamp
         return sample
     }
 

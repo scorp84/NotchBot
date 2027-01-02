@@ -34,6 +34,7 @@ do {
         print("""
         NotchBot Resource Manager
           notchbot-resource run [--class build|simulator|emulator|render|heavy]
+            [--tool FAMILY] [--task ACTION] [--device-key ID] [--build-key ID]
             [--agent NAME] [--project NAME] [--title TITLE] [--wait-timeout SECONDS]
             -- COMMAND [ARGUMENTS...]
           notchbot-resource status | job UUID | pause | resume | cancel UUID | move UUID POSITION | release-orphan UUID

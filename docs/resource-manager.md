@@ -16,7 +16,8 @@ and processes that exit between samples can affect totals.
 
 Job GPU activity uses the change in macOS driver GPU-time counters over
 successive comparable samples. Idle, Low, Medium and High describe recent
-activity. They are never used to admit or stop jobs. A dash means no reliable
+activity. The display bands do not control admission. Profile predictions use
+comparable driver counters when available. A dash means no reliable
 reading, including during warmup or after counters reset. Native MCP reservations
 do not by themselves identify a process group. Only uniquely matched active
 sessions receive a job's totals. Dedicated session processes can also contribute
@@ -37,21 +38,59 @@ Unknown readings are neutral. These display bands do not control admission.
 
 ## Learning and warnings
 
-The CLI samples its managed process group once per second, even with the
-dashboard closed. A successful command needs at least three valid samples to
-contribute a peak. Usage shows recent peaks and the resulting RAM estimates.
-Each profile matches project, job class and tool family (xcodebuild, swift,
-gradlew, gradle, blender, ffmpeg, emulator, simulator or other). Shell scripts share the other
-profile. The queue retains 100 terminal jobs. After three qualifying runs,
-the largest of up to ten matching peaks plus 25% is rounded up to whole GiB,
-with a floor of half the original estimate. Simulator and emulator jobs keep
-at least their original 12 and 16 GiB budgets because launcher measurements
-can miss a separate guest process. The existing per-job admission cap
-of half physical memory still applies. Estimates can change in either direction.
-MCP reservations with an explicit project and known tool share this history
-across agents. Legacy reservations keep the class default. No command arguments
-or working directories are saved. Use matching dashboard and helper versions
-and restart existing MCP servers after upgrading.
+The CLI samples the owned process group about once a second with the dashboard closed.
+It also follows verifiable children that still have a parent in the tree after
+changing groups. This adds measurement coverage only. Signals and the slot
+lifetime still belong to the original group. Shared daemons, reparented
+workers, guest processes and bursts shorter than the interval can escape
+attribution. A missing counter stays unknown.
+
+**History.** The 100 most recent terminal queue entries are for inspection.
+A separate local file, `~/.notchbot/resources/learning-v1.json`, retains up to
+128 recently active profiles. Each profile keeps up to 16 CLI runs, 16 observed
+MCP runs, twelve partial or legacy readings, eight reported peaks and four
+adverse outcomes, ordered by finish
+time. The same lock protects both files. The archive is rebuilt incrementally
+from available completed jobs and contains no titles, PIDs, arguments, lock
+keys or command paths. Older clients may drop new fields in the queue, so
+upgrade the dashboard and helper together and restart MCP clients when idle.
+Unreadable profile data holds parallel starts and leaves the original file alone.
+
+**Profile selection.** Use a consistent project folder name. The class, tool
+family and optional task further separate jobs. The CLI recognizes direct
+tools and common Swift, Gradle and Xcode actions. For wrappers, provide
+`--tool` and `--task` when known. The supported tasks are `build`, `test`,
+`archive`, `verify`, `capture`, `render`, `install`, `export` and `benchmark`.
+Supported tool families are `xcodebuild`, `swift`, `gradlew`, `gradle`, `blender`,
+`ffmpeg`, `emulator` and `simulator`. Unrecognized commands use `other`.
+An unlabelled profile can protect new task-specific profiles during warmup.
+
+**Predictions.** A valid peak needs three samples. High peaks protect immediately
+with 25% margin, rounded up to GiB. Three reliable local runs in the past
+30 days are required to lower a known tool's default, with a floor of half
+the default. Reliability requires at least 80% complete samples. Old records
+without coverage, partial observations and external reports can raise the budget.
+Unknown tools retain the default floor. Small Gradle and Xcode launcher readings
+also retain it. Simulator and emulator floors remain 12 and 16 GiB.
+The last three comparable peaks keep their full run weight, then each additional
+reliable run discounts an older peak by 12%. After seven days, time weight
+halves every 21 days. CPU, GPU and duration forecasts weight up to twelve
+recent reliable measurements, with a factor of 0.8 per older run. The GPU
+forecast uses attributable driver time when available. Host GPU is recorded
+separately as a conservative check for device pairs.
+
+Repeated underestimates add margin. Memory warnings, serious thermal conditions,
+at least 1 GiB of swap growth during a job, failed overlaps and substantial
+slowdowns during overlap trigger a solo period. Three trusted clean runs
+restore overlap eligibility, or the adverse observation ages out after 30 days.
+An ordinary failed solo command does not lower a budget.
+
+Usage shows median and P90 waits for started jobs, wait timeouts, stress events,
+successful overlapping jobs and measured peaks above their launch forecasts.
+Hover a measurement for the original CPU, GPU and duration predictions and the
+observed values. Wait reasons are grouped locally on transitions. A trial means
+the eligibility gates were met while observing a sequential device pair.
+Observed overlap is not an estimate of time saved.
 
 ### Adaptive MCP reservations
 
@@ -82,8 +121,9 @@ Only completed, successful runs with at least three samples contribute.
 Invalid telemetry does not block release. Local measurements take precedence.
 Usage distinguishes observed and reported peaks. Reports can raise the budget
 but cannot lower it below the locally measured estimate. MCP samples cannot
-lower an independently learned CLI budget. The scheduler still checks live
-load and applies its existing admission caps.
+lower an independently learned CLI budget. Unknown CPU and GPU counters
+stay unknown. Optional `task`, `deviceKey` and `buildKey` use the same semantics
+as the CLI fields. Omit keys that are unknown or unavailable.
 
 Activity warns about sessions or individual jobs above 24 GiB for one minute,
 over 50% of machine CPU for two minutes with waiting work, over 100 processes
@@ -184,7 +224,9 @@ notchbot-resource run --class render --agent "Grok Build" --title "Blender rende
 Wrap the **entire workload**, including setup and cleanup of a dedicated
 emulator/simulator if appropriate. Do not start a detached GPU render outside
 the wrapper. Do not use the wrapper for interactive TTY programs or daemons
-whose children intentionally outlive the command. Do not shut down other
+whose children intentionally outlive the command. Terminal stdin is opened on /dev/null to prevent background
+reads from stopping the job. Pipes and file redirection still work. A suspended
+process is flagged and the slot remains held until the job exits. Do not shut down other
 agents' devices. Use a shell session/timeout long enough for queue wait and
 execution; `--wait-timeout` defaults to 3600 seconds. A timeout while waiting
 cancels the job rather than bypassing scheduling.
@@ -279,15 +321,46 @@ switching to CLI. Hooks cannot see every dynamic shell command, script body,
 unhooked client or direct GUI action. The global instructions cover these cases.
 Reads, edits, Git, lint, small tests and remote work stay outside the queue.
 
+## Independent device jobs
+
+A pair needs two distinct device locks **and** two distinct build-root locks.
+Supply stable, non-sensitive identifiers for the locks actually held by the
+project commands. Use the same ID for the same resource across all tools and
+agents. IDs are case-insensitive, 1–80 ASCII letters, digits, dots, underscores
+or hyphens. Never invent unique keys per invocation or send a path. Missing
+keys keep device jobs sequential. The keys do not acquire a lock themselves.
+
+```sh
+notchbot-resource run --class simulator --project Maps --tool xcodebuild --task test \
+  --device-key sim-a --build-key maps-ios-a -- ./run-locked-ios-tests.sh
+notchbot-resource run --class emulator --project Maps --tool gradlew --task test \
+  --device-key avd-b --build-key maps-android-b -- ./run-locked-android-tests.sh
+```
+
+The first eligible pairing stays sequential. Both profiles need three recent
+reliable measurements, CPU, host GPU and duration estimates. The running job
+needs a fresh reading (within eight seconds), at least 20 seconds of runtime,
+and elapsed time below double the forecast. CPU/GPU must be at most 30%/35%
+live and 70%/65% combined with forecasts. Nominal temperature, known disk and
+swap, normal pressure and the full RAM budget are required. The scheduler
+observes at least 12 seconds of stable headroom. A gap over four seconds,
+a changed running job, a failed safety check or 256 MiB of swap growth resets
+the observation. After both sequential jobs succeed with adequate coverage,
+the same ordered profile pair may overlap for 14 days subject to a fresh
+stability check. This applies to mixed or same-platform device jobs.
+Manual priority changes never bypass a safety check.
+
 ## Admission
 
 * Both MCP and CLI use the same locked admission decision. At most two managed
-  jobs can run. Render, simulator and emulator jobs never overlap one another.
-  Generic heavy jobs run alone.
+  jobs can run. Render jobs cannot overlap other renders or device jobs.
+  Generic heavy jobs run alone. Device jobs follow the rules above.
 * New admissions require normal macOS memory pressure and known VM headroom.
   After warning or critical pressure, new grants require 90 seconds of normal
   readings. CLI, MCP and dashboard share the recovery state. Another warning
-  or an unknown reading restarts recovery. CPU utilization uses per-core tick
+  or an unknown reading restarts recovery. A delayed pre-warning sample cannot
+  start the recovery clock. Live readings older than three seconds are rejected.
+  CPU utilization uses per-core tick
   deltas to avoid repeated cached host counters. The queue checks all metrics
   again on each attempt.
   Serious or critical thermal state, CPU above 80% or GPU above 85% for a GPU
@@ -299,7 +372,9 @@ Reads, edits, Git, lint, small tests and remote work stay outside the queue.
   At fair temperature, a build of at most 8 GiB may join a render or device
   job after a minute if CPU stays at or below 30% and GPU at or below 35%
   at admission. This requires another 2 GiB of estimated headroom.
-* Estimated reservations must fit the physical RAM budget. An additional
+* Parallel reservations count both full estimates, including additional observed
+  growth. They must fit physical RAM minus the larger of 4 GiB or one quarter
+  of physical RAM. A solo estimate is capped at half physical memory. An additional
   check uses free pages plus file-backed pages, discounting speculative overlap.
   On a 64 GiB Mac it requires 8 GiB plus half of the combined estimates. These
   thresholds always apply to parallel work. For a single job at the front
@@ -310,8 +385,11 @@ Reads, edits, Git, lint, small tests and remote work stay outside the queue.
   terminated automatically or capped.
 * The first ready job wins. While a running peak job keeps another peak from
   starting, the first waiting build can use the second slot if all limits pass.
-  With no running job, bypass is limited to the first 30 seconds of the blocked
-  head's wait. A build cannot bypass a manual priority change.
+  With no running job, ordinary bypass is limited to the first 30 seconds.
+  One short, learned build (up to 30 seconds and 8 GiB) may also use spare
+  capacity behind a head blocked by GPU load, an external workload or mixed
+  CPU/GPU limits. This exception is limited to one build per blocked head.
+  A build cannot bypass a manual priority change or a ready head.
 
 The scheduler is headless and independent of the UI; the MVP uses file-lock
 transactions and durable state under `~/.notchbot/resources` instead of a
@@ -326,6 +404,7 @@ Mac. The app can be closed while managed jobs run.
 swift build --jobs 2
 swift test --jobs 2
 python3 scripts/test-resource-manager.py
+python3 scripts/test-engine.py
 python3 scripts/test-resource-priority.py
 python3 scripts/test-mcp-wait.py
 python3 scripts/test-mcp-memory.py  # needs ffmpeg

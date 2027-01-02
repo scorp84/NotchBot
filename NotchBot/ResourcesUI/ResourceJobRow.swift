@@ -194,6 +194,8 @@ struct ResourceJobRow: View {
         if job.cancelRequested {
             return job.isReservation ? "Stop requested" : "Stopping…"
         }
+        if job.suspended == true { return "Process suspended · slot held until exit" }
+        if job.observation?.stressed == true { return "Resource stress observed · no new overlap" }
         return nil
     }
 
@@ -217,8 +219,9 @@ struct ResourceJobRow: View {
                     .foregroundStyle(job.state == .completed ? QueueDisplay.mint : QueueDisplay.sub)
             }
             jobText(title: job.title, subtitle: waitingMetadata, fontSize: 13)
+                .help(job.waitDetails)
             Spacer(minLength: 8)
-            Text(job.state.rawValue.capitalized + (job.exitCode.map { " · Exit \($0)" } ?? ""))
+            Text((job.endReason ?? job.state.rawValue.capitalized) + (job.exitCode.map { " · Exit \($0)" } ?? ""))
                 .font(.system(size: 12))
                 .foregroundStyle(QueueDisplay.sub)
         }

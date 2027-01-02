@@ -13,6 +13,7 @@ public enum JobClass: String, Codable, CaseIterable {
         }
     }
 
+    public var isDevice: Bool { self == .simulator || self == .emulator }
     public var peak: Bool { self != .build }
     public var gpuIntensive: Bool { self == .render || self == .emulator || self == .simulator || self == .heavy }
 }
@@ -56,9 +57,27 @@ public struct ResourceJob: Codable, Identifiable, Equatable {
     public var workload: String?
     public static let toolFamilies = ["xcodebuild", "swift", "gradlew", "gradle", "blender", "ffmpeg", "emulator", "simulator"]
     public var hasProfile: Bool {
-        !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !project.contains("/") &&
+            !project.contains(where: { $0.isNewline }) &&
             (!isReservation || (project != "Native tools" && Self.toolFamilies.contains(workload ?? "")))
     }
+    public static let taskNames = ["build", "test", "archive", "verify", "capture", "render", "install", "export", "benchmark"]
+    public var task: String?
+    public var deviceKey: String?
+    public var buildKey: String?
+    public var forecast: RAMBudget?
+    public var observation: RunObservation?
+    public var overlapped: Bool?
+    public var suspended: Bool?
+    public var endReason: String?
+    public var waitHistory: WaitHistory?
+    public var livePeakBytes: UInt64?
+    var trial: DeviceTrial?
+    var shadowPeer: ProfileKey?
+    var shadowSource: UUID?
+    var lastReading: Date?
+    var usedShortBuild: Bool?
+    public var observedDeviceOpportunity: Bool { shadowPeer != nil }
     public var peakSource: PeakSource?
     public var peakBytes: UInt64?
     public var admittedGiB: Int?
@@ -82,24 +101,48 @@ public struct QueueState: Codable, Equatable {
     var pressureObserved: Bool?
     var normalSince: Date?
     var cleanupOwner: ProcessIdentity?
+    var pressureBoundary: Date?
+    // Loaded under queue.lock, encoded in its own file so older queue writers cannot erase it.
+    var learning = LearningHistory()
+    public internal(set) var learningUnavailable = false
+    enum CodingKeys: String, CodingKey {
+        case paused, jobs, pressureObserved, normalSince, cleanupOwner, pressureBoundary
+    }
     public static let recoverySeconds: TimeInterval = 90
     static let soloWaitSeconds: TimeInterval = 30
 
-    mutating func recordPressure(_ metrics: ResourceMetrics) {
-        if metrics.memoryPressure == "warning" || metrics.memoryPressure == "critical" {
+    @discardableResult
+    mutating func recordPressure(_ metrics: ResourceMetrics) -> Bool {
+        let time = metrics.measuredAt
+        let warning = metrics.memoryPressure == "warning" || metrics.memoryPressure == "critical"
+        if warning {
             pressureObserved = true
             normalSince = nil
-        } else if pressureObserved == true {
-            guard metrics.memoryPressure == "normal" else { normalSince = nil; return }
-            if let start = normalSince, metrics.measuredAt >= start {
-                if metrics.measuredAt.timeIntervalSince(start) >= Self.recoverySeconds {
+            pressureBoundary = max(pressureBoundary ?? time, time)
+            for i in jobs.indices where jobs[i].state == .running {
+                jobs[i].markStressed()
+            }
+            return true
+        }
+        guard !metrics.stale, time >= (pressureBoundary ?? .distantPast) else { return false }
+        if pressureObserved == true {
+            guard metrics.memoryPressure == "normal" else {
+                normalSince = nil
+                pressureBoundary = time
+                return true
+            }
+            if let start = normalSince {
+                if time.timeIntervalSince(start) >= Self.recoverySeconds {
                     pressureObserved = nil
                     normalSince = nil
+                    pressureBoundary = time
                 }
             } else {
-                normalSince = metrics.measuredAt
+                normalSince = time
+                pressureBoundary = time
             }
         }
+        return true
     }
 
     public init() {}
@@ -115,6 +158,7 @@ public struct QueueState: Codable, Equatable {
     public func blockReason(for id: UUID, metrics: ResourceMetrics) -> String? {
         guard let job = waiting.first(where: { $0.id == id }) else { return "Job no longer waiting" }
         if paused { return "Queue paused" }
+        if metrics.stale || metrics.measuredAt < (pressureBoundary ?? .distantPast) { return "Refreshing stale measurements" }
         if metrics.memoryPressure != "normal" { return "Memory pressure: \(metrics.memoryPressure)" }
         if pressureObserved == true { return "Waiting for 90 s of normal memory pressure" }
         if cleanupOwner != nil { return "Finishing device shutdown" }
@@ -126,12 +170,29 @@ public struct QueueState: Codable, Equatable {
                   waiting.prefix(while: { $0.id != id }).allSatisfy({ $0.priorityChange == nil }),
                   job.priorityChange == nil,
                   first.kind.peak,
+                  let blocking = capacityBlock(for: first, metrics: metrics),
+                  blocking != Self.stabilizing,
                   (running.count == 1 && running[0].kind.peak) ||
-                    (running.isEmpty && metrics.measuredAt.timeIntervalSince(first.submittedAt) < Self.soloWaitSeconds),
-                  capacityBlock(for: first, metrics: metrics) != nil
+                    (running.isEmpty && metrics.measuredAt.timeIntervalSince(first.submittedAt) < Self.soloWaitSeconds) ||
+                    canFitShortBuild(job, before: first, blockedBy: blocking, metrics: metrics)
             else { return "Waiting for earlier job" }
         }
         return capacityBlock(for: job, metrics: metrics)
+    }
+
+    // One small, measured build may fill an otherwise idle slot behind an
+    // externally blocked head. A ready head and manual order always win.
+    private func canFitShortBuild(_ job: ResourceJob, before first: ResourceJob,
+                                  blockedBy reason: String, metrics: ResourceMetrics) -> Bool {
+        guard first.usedShortBuild != true, metrics.thermal == "nominal", metrics.cpuLoad <= 0.4,
+              !learningUnavailable, job.workload != "other", job.workload != nil,
+              reason == "GPU load is high" || reason.hasPrefix("Unmanaged workload:") ||
+                reason == "Waiting for CPU and GPU headroom",
+              job.buildKey == nil || job.buildKey != first.buildKey else { return false }
+        let profile = budget(for: job, at: metrics.measuredAt)
+        return profile.reliableRuns >= 3 && !profile.cautious && profile.gib <= 8 &&
+               (profile.cpu ?? 1) <= 0.25 && (profile.gpu ?? 0) <= 0.05 &&
+               (profile.duration ?? .infinity) <= 30
     }
 
     private func capacityBlock(for job: ResourceJob, metrics: ResourceMetrics) -> String? {
@@ -141,20 +202,30 @@ public struct QueueState: Codable, Equatable {
         }
         if metrics.thermal == "serious" || metrics.thermal == "critical" { return "Mac needs to cool down" }
         let peakActive = active.contains { $0.kind.peak }
-        if peakActive && job.kind.peak { return Self.peakBusyReason }
+        let devicePair = active.count == 1 && active[0].kind.isDevice && job.kind.isDevice
+        if peakActive && job.kind.peak && !devicePair { return Self.peakBusyReason }
+        if devicePair && !job.independent(of: active[0]) {
+            return "Device jobs need distinct device and build locks"
+        }
         if metrics.cpuLoad > 0.8 { return "CPU load is high" }
         if job.kind.gpuIntensive, let gpu = metrics.gpuLoad, gpu > 0.85 { return "GPU load is high" }
         if job.kind.peak, let external = unmanagedWorkloads(metrics: metrics).first {
             return "Unmanaged workload: \(external.name)"
         }
         if active.count >= 2 { return "Both slots occupied" }
+        let forecast = budget(for: job, at: metrics.measuredAt)
         let fairOverlap = metrics.thermal == "fair" && !active.isEmpty
         if let other = active.first {
             if other.cancelRequested || !other.owner.isAlive { return "Waiting for previous job to finish" }
+            if other.suspended == true { return "Previous job suspended · review Queue" }
+            if let key = job.buildKey, key.lowercased() == other.buildKey?.lowercased() { return "Build root in use" }
+            if other.observation?.stressed == true || forecast.cautious || other.forecast?.cautious == true || learningUnavailable {
+                return "Solo run after resource stress or missing history"
+            }
             // A device can spend minutes collecting diagnostics. At fair
             // temperature only a modest build may use the otherwise idle slot.
             if metrics.thermal != "nominal" {
-                guard fairOverlap, job.kind == .build, other.kind.peak, budget(for: job).gib <= 8,
+                guard fairOverlap, job.kind == .build, other.kind.peak, forecast.gib <= 8,
                       let start = other.startedAt, metrics.measuredAt.timeIntervalSince(start) >= 60,
                       metrics.cpuLoad <= 0.30, let gpu = metrics.gpuLoad, gpu <= 0.35
                 else { return "Waiting for nominal temperature" }
@@ -169,12 +240,25 @@ public struct QueueState: Codable, Equatable {
                 guard let gpu = metrics.gpuLoad, gpu <= 0.50, metrics.cpuLoad <= 0.40
                 else { return "Waiting for CPU and GPU headroom" }
             } else if metrics.cpuLoad > 0.65 { return "Waiting for CPU headroom" }
+            let runningForecast = other.forecast ?? budget(for: other, at: metrics.measuredAt)
+            if let cpu = forecast.cpu, max(metrics.cpuLoad, runningForecast.cpu ?? 0) + cpu > 0.90 {
+                return "Predicted CPU load is high"
+            }
+            if let gpu = forecast.gpu, max(metrics.gpuLoad ?? 0, runningForecast.gpu ?? 0) + gpu > 0.85 {
+                return "Predicted GPU load is high"
+            }
+            if devicePair, let reason = deviceBlock(job, other, forecast, runningForecast, metrics) { return reason }
         }
         // Advisory working-set budget; macOS owns actual RAM allocation.
         let physicalGiB = Int(metrics.memoryBytes / 1_073_741_824)
-        let reserved = active.reduce(0) { $0 + min($1.admittedGiB ?? budget(for: $1).gib, max(1, physicalGiB / 2)) }
-        let estimate = min(budget(for: job).gib, max(1, physicalGiB / 2))
-        if reserved + estimate > max(1, physicalGiB - max(4, physicalGiB / 4)) {
+        let reserved = active.reduce(0) { sum, job in
+            let observed = Int(ceil(Double(job.livePeakBytes ?? 0) * 1.25 / 1_073_741_824))
+            return sum + max(observed, job.admittedGiB ?? budget(for: job, at: metrics.measuredAt).gib)
+        }
+        // Only a solo start may relax an estimate. Never truncate a parallel reservation.
+        let estimate = active.isEmpty ? min(forecast.gib, max(1, physicalGiB / 2)) : forecast.gib
+        let capacity = max(1, physicalGiB - max(4, physicalGiB / 4))
+        if !active.isEmpty && (reserved > capacity || estimate > capacity - reserved) {
             return "Insufficient estimated RAM budget"
         }
         // Running jobs are already reflected in VM statistics. Allow for further
@@ -194,7 +278,7 @@ public struct QueueState: Codable, Equatable {
             }
             return "Waiting for ~\(floor) GiB for parallel work"
         }
-        return nil
+        return devicePair ? deviceTrialBlock(job, active[0], metrics) : nil
     }
 }
 

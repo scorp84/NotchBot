@@ -20,8 +20,8 @@ public struct ReservationMemory {
     private var leader: ProcessIdentity?
     private var invalid = false
     private var pinned = false
-    private var count = 0
-    private var peak: UInt64 = 0
+    private let monitor = RunMonitor()
+    public var observation: RunObservation? { invalid ? nil : monitor.observation }
 
     public init?(job: ResourceJob, client: ProcessIdentity) {
         guard job.isReservation, job.hasProfile, job.state == .running, job.startedAt != nil,
@@ -31,7 +31,7 @@ public struct ReservationMemory {
     }
 
     public var measurement: ReservationPeak? {
-        invalid ? nil : ReservationPeak(bytes: peak, samples: count, source: .observed)
+        invalid ? nil : ReservationPeak(bytes: monitor.peak ?? 0, samples: monitor.observation.samples, source: .observed)
     }
 
     /// A native adapter can identify a dedicated child before it has accumulated
@@ -44,12 +44,17 @@ public struct ReservationMemory {
         pinned = true
     }
 
-    public mutating func sample(running: [ResourceJob]) {
+    public mutating func sample(running: [ResourceJob], queue: ResourceQueue) {
+        let tree = locate(running: running)
+        try? monitor.sample(tree: tree, job: job, queue: queue)
+    }
+
+    private mutating func locate(running: [ResourceJob]) -> ProcessTree? {
         guard !invalid, client.isAlive, job.owner.isAlive,
               running.contains(where: { $0.id == job.id && !$0.cancelRequested }),
               !running.contains(where: { $0.id != job.id && $0.isReservation &&
                   ($0.workload == nil || $0.workload == job.workload) })
-        else { invalid = true; return }
+        else { invalid = true; return nil }
         let pids: [Int32]
         if pinned, let leader {
             pids = [leader.pid]
@@ -57,25 +62,15 @@ public struct ReservationMemory {
             pids = all
         } else {
             invalid = true
-            return
+            return nil
         }
         let candidates = pids.compactMap { candidate($0, checkDirectory: !pinned) }
-        guard candidates.count <= 1 else { invalid = true; return }
-        guard let current = candidates.first else { return }
+        guard candidates.count <= 1 else { invalid = true; return nil }
+        guard let current = candidates.first else { return nil }
         guard leader == nil || leader == current,
-              !running.contains(where: { $0.childGroup == current.pid }) else { invalid = true; return }
+              !running.contains(where: { $0.childGroup == current.pid }) else { invalid = true; return nil }
         leader = current
-        let members = JobProcessReading.groupMembers(current.pid, includeApps: false)
-        guard members.contains(where: { $0.identity == current }) else { return }
-        var total: UInt64 = 0
-        for member in members {
-            guard let bytes = member.memoryBytes, member.stillBelongs(to: current.pid),
-                  bytes <= UInt64.max - total else { return }
-            total += bytes
-        }
-        guard total > 0, current.isAlive else { return }
-        count += 1
-        peak = max(peak, total)
+        return ProcessTree.read(group: current.pid, leader: current)
     }
 
     private func candidate(_ pid: Int32, checkDirectory: Bool) -> ProcessIdentity? {
